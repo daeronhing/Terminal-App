@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-18
+
+### Changed
+- The window title is always "Terminal App". It no longer follows the focused pane's title or working directory. Tab labels still do.
+
 ## [1.1.0] - 2026-12-18
 
 ### Added

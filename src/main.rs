@@ -60,7 +60,7 @@ fn main() -> eframe::Result {
     let dir = start_dir();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("rterm")
+            .with_title("Terminal App")
             .with_inner_size([1100.0, 680.0])
             .with_min_inner_size([320.0, 200.0])
             .with_icon(
