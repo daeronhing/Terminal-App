@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-18
+
+### Added
+- **Default terminal:** rterm can be the Windows default terminal. Console programs (cmd, PowerShell, `.bat` files, console apps) then open as tabs in rterm, and a program that starts while rterm is open lands in the same window.
+  - Turn it on or off under **Settings → Use rterm as the Windows default terminal**, or with the installer option.
+  - Needs Windows Terminal installed, because rterm uses its console component. Programs run as administrator still open in the classic console.
+  - Uninstalling rterm hands the choice back to Windows.
+- **"Open rterm here":** an Explorer right-click item on folders, folder backgrounds and drives (installer option).
+- **Ctrl+Alt+T** opens rterm from anywhere (installer option, through the Start menu shortcut).
+- **Start at sign-in:** an optional installer task.
+- **Command line:** `rterm --dir <folder>` starts in a given folder. `--set-default` and `--unset-default` switch the default terminal.
+
 ## [1.0.0] - 2026-12-18
 
 First versioned release.

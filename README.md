@@ -6,6 +6,17 @@ A small Windows terminal written in Rust, with tabs and split panes.
 - The window, tab bar and rendering use [`egui`/`eframe`](https://crates.io/crates/eframe).
 - The default shell is **Nushell** (`nu.exe`). If Nushell isn't installed it falls back to Git Bash, then `cmd.exe`.
 
+## Make rterm your default terminal
+
+- **Default terminal:** turn on **Settings → Use rterm as the Windows default terminal**, or tick it in the installer. After that, anything that opens a console window opens as a tab in rterm instead: `cmd`, PowerShell, `.bat` files, console apps and the Run dialog.
+  - This needs Windows Terminal installed, because rterm uses its console component. It doesn't need to be running.
+  - Programs started as administrator still use the classic console, because Windows doesn't hand those off.
+  - To undo it, untick the setting or uninstall rterm. Either way the choice goes back to Windows.
+- **Open rterm here:** right-click a folder, the empty space inside one, or a drive in Explorer.
+- **Ctrl+Alt+T:** opens rterm from anywhere (installer option).
+- **Start at sign-in:** installer option.
+- **`rterm --dir C:\some\folder`:** opens in that folder.
+
 ## Versioning
 
 rterm follows [Semantic Versioning](https://semver.org). The current version appears in **Help → About**, the exe's file properties and the installer's file name. [CHANGELOG.md](CHANGELOG.md) lists what changed in each release, and every release has a matching git tag (`v1.0.0`, …).

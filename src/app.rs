@@ -28,6 +28,8 @@ pub struct App {
     /// Settings as saved to config.toml (edited live by the Settings window).
     pub(crate) cfg: Config,
     shell: (String, Vec<String>),
+    /// Folder new panes start in (from `--dir`), else the home folder.
+    start_dir: Option<std::path::PathBuf>,
     tabs: Tabs,
     panes: HashMap<PaneId, Pane>,
     next_id: PaneId,
@@ -60,11 +62,23 @@ pub struct App {
     renaming: Option<(usize, String)>,
     /// Title-bar colours last sent to Windows.
     titlebar: Option<([u8; 3], [u8; 3])>,
+    /// Console sessions Windows hands to rterm (default terminal).
+    handoffs: Receiver<crate::handoff::Session>,
+    /// Started by COM just to receive a hand-off: give up if none arrives.
+    waiting_for_handoff: Option<std::time::Instant>,
+    pub(crate) default_terminal: bool,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, cfg: Config) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        cfg: Config,
+        start_dir: Option<std::path::PathBuf>,
+        embedding: bool,
+        handoffs: Receiver<crate::handoff::Session>,
+    ) -> Self {
         let ctx = cc.egui_ctx.clone();
+        let _ = crate::handoff::UI.set(ctx.clone());
         let mut error = None;
         if let Err(e) = fonts::install(&ctx, cfg.font_file().as_deref()) {
             error = Some(format!("Font: {e}"));
@@ -77,6 +91,7 @@ impl App {
             font_size: cfg.font_size,
             cfg,
             shell,
+            start_dir,
             tabs: Tabs::new(),
             panes: HashMap::new(),
             next_id: 1,
@@ -102,8 +117,13 @@ impl App {
             status: None,
             renaming: None,
             titlebar: None,
+            handoffs,
+            waiting_for_handoff: embedding.then(std::time::Instant::now),
+            default_terminal: crate::handoff::is_default(),
         };
-        app.new_tab();
+        if !embedding {
+            app.new_tab();
+        }
         app
     }
 
@@ -115,6 +135,7 @@ impl App {
             program: &self.shell.0,
             args: &self.shell.1,
             scrollback: self.cfg.scrollback,
+            cwd: self.start_dir.clone(),
             ctx: self.ctx.clone(),
             tx: self.tx.clone(),
         };
@@ -126,6 +147,27 @@ impl App {
             Err(e) => {
                 self.error = Some(format!("Failed to start {}: {e}", self.shell.0));
                 None
+            }
+        }
+    }
+
+    /// Opens each console session Windows handed over as a new tab.
+    fn take_handoffs(&mut self) {
+        while let Ok(session) = self.handoffs.try_recv() {
+            let id = self.next_id;
+            self.next_id += 1;
+            let pane = Pane::from_handoff(id, session, self.cfg.scrollback, self.ctx.clone(), self.tx.clone());
+            self.panes.insert(id, pane);
+            self.tabs.push(Tab::new(id));
+            self.waiting_for_handoff = None;
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if let Some(t) = self.waiting_for_handoff {
+            if t.elapsed() > std::time::Duration::from_secs(10) && self.tabs.list.is_empty() {
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                self.ctx.request_repaint_after(std::time::Duration::from_millis(250));
             }
         }
     }
@@ -622,6 +664,7 @@ impl eframe::App for App {
             self.titlebar = Some(colors);
         }
 
+        self.take_handoffs();
         self.handle_term_events();
         self.handle_keyboard();
         self.handle_term_events();

@@ -1,4 +1,5 @@
-//! A pane: one shell running in a ConPTY, with its terminal state.
+//! A pane: one shell running in a ConPTY (or a console session handed to rterm
+//! by Windows), with its terminal state.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -11,6 +12,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
 use alacritty_terminal::tty;
+use alacritty_terminal::vte::ansi::Processor;
 
 use crate::layout::PaneId;
 
@@ -47,9 +49,17 @@ impl Dimensions for GridSize {
     }
 }
 
+/// Where input goes and how resizes are sent.
+enum Io {
+    /// A shell we started: alacritty's PTY event loop.
+    Pty(Notifier),
+    /// A console program Windows handed to us (rterm as the default terminal).
+    Handoff(crate::handoff::Conn),
+}
+
 pub struct Pane {
     pub term: Arc<FairMutex<Term<EventProxy>>>,
-    notifier: Notifier,
+    io: Io,
     pub size: GridSize,
     pub cell: (u16, u16),
     pub title: String,
@@ -60,6 +70,8 @@ pub struct SpawnArgs<'a> {
     pub program: &'a str,
     pub args: &'a [String],
     pub scrollback: usize,
+    /// Starting folder; `None` = the user's home folder.
+    pub cwd: Option<std::path::PathBuf>,
     pub ctx: egui::Context,
     pub tx: Sender<(PaneId, Event)>,
 }
@@ -73,7 +85,7 @@ impl Pane {
         env.insert("COLORTERM".to_owned(), "truecolor".to_owned());
         let options = tty::Options {
             shell: Some(tty::Shell::new(a.program.to_owned(), a.args.to_vec())),
-            working_directory: std::env::var_os("USERPROFILE").map(Into::into),
+            working_directory: a.cwd.or_else(|| std::env::var_os("USERPROFILE").map(Into::into)),
             drain_on_exit: false,
             env,
             escape_args: true,
@@ -90,7 +102,45 @@ impl Pane {
         let event_loop = EventLoop::new(term.clone(), proxy, pty, false, false)?;
         let notifier = Notifier(event_loop.channel());
         event_loop.spawn();
-        Ok(Pane { term, notifier, size, cell, title })
+        Ok(Pane { term, io: Io::Pty(notifier), size, cell, title })
+    }
+
+    /// A pane for a console session that Windows handed to rterm.
+    pub fn from_handoff(
+        id: PaneId,
+        session: crate::handoff::Session,
+        scrollback: usize,
+        ctx: egui::Context,
+        tx: Sender<(PaneId, Event)>,
+    ) -> Pane {
+        let size = GridSize { cols: 80, rows: 24 };
+        let cell = (8, 16);
+        let title = std::path::Path::new(&session.title)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "console".to_owned());
+        let proxy = EventProxy { id, tx, ctx };
+        let config = TermConfig { scrolling_history: scrollback, ..TermConfig::default() };
+        let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy.clone())));
+        let (conn, mut output) = session.connect(size.cols as u16, size.rows as u16);
+
+        let reader_term = term.clone();
+        std::thread::Builder::new()
+            .name(format!("handoff-output-{id}"))
+            .spawn(move || {
+                use std::io::Read;
+                let mut parser: Processor = Processor::new();
+                let mut buf = vec![0u8; 64 * 1024];
+                // Ends when the program exits and the console closes the pipe.
+                while let Ok(n @ 1..) = output.read(&mut buf) {
+                    parser.advance(&mut *reader_term.lock(), &buf[..n]);
+                    proxy.send_event(Event::Wakeup);
+                }
+                proxy.send_event(Event::Exit);
+            })
+            .ok();
+        Pane { term, io: Io::Handoff(conn), size, cell, title }
     }
 
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
@@ -98,7 +148,10 @@ impl Pane {
         if bytes.is_empty() {
             return;
         }
-        self.notifier.notify(bytes);
+        match &self.io {
+            Io::Pty(n) => n.notify(bytes),
+            Io::Handoff(c) => c.write(bytes),
+        }
     }
 
     /// Typing jumps back to the live screen and clears any selection.
@@ -129,7 +182,12 @@ impl Pane {
         self.size = size;
         self.cell = cell;
         self.term.lock().resize(size);
-        let _ = self.notifier.0.send(Msg::Resize(window_size(size, cell)));
+        match &self.io {
+            Io::Pty(n) => {
+                let _ = n.0.send(Msg::Resize(window_size(size, cell)));
+            }
+            Io::Handoff(c) => c.resize(size.cols as u16, size.rows as u16),
+        }
     }
 
     pub fn window_size(&self) -> WindowSize {
@@ -139,7 +197,10 @@ impl Pane {
 
 impl Drop for Pane {
     fn drop(&mut self) {
-        let _ = self.notifier.0.send(Msg::Shutdown);
+        // A handed-off session closes when its Conn drops (the console sends CTRL_CLOSE).
+        if let Io::Pty(n) = &self.io {
+            let _ = n.0.send(Msg::Shutdown);
+        }
     }
 }
 

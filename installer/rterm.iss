@@ -36,6 +36,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "contextmenu"; Description: "Add ""Open rterm here"" to Explorer's right-click menu"; GroupDescription: "Integration:"
+Name: "hotkey"; Description: "Open rterm with Ctrl+Alt+T"; GroupDescription: "Integration:"
+Name: "defaultterm"; Description: "Use rterm as the Windows default terminal (console programs open in rterm)"; GroupDescription: "Integration:"; Check: WTConsoleAvailable
+Name: "startup"; Description: "Start rterm when I sign in"; GroupDescription: "Integration:"; Flags: unchecked
 Name: "installnu"; Description: "Install Nushell (rterm's default shell) with winget"; GroupDescription: "Shell:"; Check: NushellMissing
 
 [Files]
@@ -43,14 +47,40 @@ Source: "..\target\release\rterm.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
 
 [Icons]
-Name: "{autoprograms}\rterm"; Filename: "{app}\rterm.exe"
+Name: "{autoprograms}\rterm"; Filename: "{app}\rterm.exe"; HotKey: ctrl+alt+t; Tasks: hotkey
+Name: "{autoprograms}\rterm"; Filename: "{app}\rterm.exe"; Tasks: not hotkey
 Name: "{autodesktop}\rterm"; Filename: "{app}\rterm.exe"; Tasks: desktopicon
+
+[Registry]
+; "Open rterm here" on folders, folder backgrounds and drives (HKA = per-user or all-users, matching the install).
+Root: HKA; Subkey: "Software\Classes\Directory\shell\rterm"; ValueType: string; ValueName: ""; ValueData: "Open rterm here"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Directory\shell\rterm"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\rterm.exe"; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Directory\shell\rterm\command"; ValueType: string; ValueName: ""; ValueData: """{app}\rterm.exe"" --dir ""%V"""; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\rterm"; ValueType: string; ValueName: ""; ValueData: "Open rterm here"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\rterm"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\rterm.exe"; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\rterm\command"; ValueType: string; ValueName: ""; ValueData: """{app}\rterm.exe"" --dir ""%V"""; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Drive\shell\rterm"; ValueType: string; ValueName: ""; ValueData: "Open rterm here"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Drive\shell\rterm"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\rterm.exe"; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\Drive\shell\rterm\command"; ValueType: string; ValueName: ""; ValueData: """{app}\rterm.exe"" --dir ""%V"""; Tasks: contextmenu
+; Start at sign-in.
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "rterm"; ValueData: """{app}\rterm.exe"""; Flags: uninsdeletevalue; Tasks: startup
 
 [Run]
 Filename: "winget.exe"; Parameters: "install --id Nushell.Nushell -e --accept-package-agreements --accept-source-agreements"; StatusMsg: "Installing Nushell..."; Flags: runhidden waituntilterminated; Tasks: installnu
+Filename: "{app}\rterm.exe"; Parameters: "--set-default"; StatusMsg: "Making rterm the default terminal..."; Flags: waituntilterminated; Tasks: defaultterm
 Filename: "{app}\rterm.exe"; Description: "{cm:LaunchProgram,rterm}"; Flags: nowait postinstall skipifsilent
 
+[UninstallRun]
+; Hand the default-terminal choice back to Windows (only if rterm has it).
+Filename: "{app}\rterm.exe"; Parameters: "--unset-default"; Flags: waituntilterminated runhidden; RunOnceId: "UnsetDefaultTerminal"
+
 [Code]
+// Windows Terminal's console component, which rterm needs to be the default terminal.
+function WTConsoleAvailable(): Boolean;
+begin
+  Result := RegKeyExists(HKLM64, 'SOFTWARE\Classes\PackagedCom\ClassIndex\{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}');
+end;
+
 // True when nu.exe can't be found, so the "Install Nushell" task is only offered when needed.
 function NushellMissing(): Boolean;
 var

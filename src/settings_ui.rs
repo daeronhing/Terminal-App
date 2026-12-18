@@ -91,6 +91,33 @@ impl App {
         self.dirty = true;
     }
 
+    /// "Use rterm for console programs": the Windows default terminal switch.
+    fn default_terminal_setting(&mut self, ui: &mut egui::Ui) {
+        let available = crate::handoff::console_available();
+        let mut on = self.default_terminal;
+        let label = "Use rterm as the Windows default terminal";
+        let resp = ui
+            .add_enabled(available || on, egui::Checkbox::new(&mut on, label))
+            .on_hover_text(
+                "Console programs (cmd, PowerShell, .bat files, console apps) open as tabs in rterm.\n\
+                 Turning it off hands the choice back to Windows.",
+            );
+        if resp.changed() {
+            match crate::handoff::set_default(on) {
+                Ok(()) => {
+                    self.default_terminal = crate::handoff::is_default();
+                    self.status = Some(if on { "rterm is the default terminal".into() } else { "Default terminal: Windows decides".into() });
+                }
+                Err(e) => self.status = Some(format!("Couldn't change it: {e}")),
+            }
+        }
+        if !available {
+            ui.weak("Needs Windows Terminal installed (rterm uses its console component).");
+        } else {
+            ui.weak("Programs run as administrator still open in the classic console.");
+        }
+    }
+
     pub(crate) fn about_window(&mut self, ctx: &Context) {
         let mut open = self.show_about;
         Window::new("About rterm").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
@@ -239,6 +266,8 @@ impl App {
             ui.add_space(8.0);
             self.preview(ui);
 
+            ui.separator();
+            self.default_terminal_setting(ui);
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button("Reset to defaults").clicked() {
