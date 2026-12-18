@@ -72,6 +72,8 @@ pub struct SpawnArgs<'a> {
     pub scrollback: usize,
     /// Starting folder; `None` = the user's home folder.
     pub cwd: Option<std::path::PathBuf>,
+    /// Extra environment for the shell (rterm's SSH status channel and helper).
+    pub env: Vec<(String, String)>,
     pub ctx: egui::Context,
     pub tx: Sender<(PaneId, Event)>,
 }
@@ -83,6 +85,7 @@ impl Pane {
         let mut env = HashMap::new();
         env.insert("TERM".to_owned(), "xterm-256color".to_owned());
         env.insert("COLORTERM".to_owned(), "truecolor".to_owned());
+        env.extend(a.env.iter().cloned());
         let options = tty::Options {
             shell: Some(tty::Shell::new(a.program.to_owned(), a.args.to_vec())),
             working_directory: a.cwd.or_else(|| std::env::var_os("USERPROFILE").map(Into::into)),

@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-18
+
+### Added
+- **SSH sessions:** typing `ssh user@host` in an rterm tab now shows the connection's status and reconnects by itself.
+  - **Status:** a badge in the pane's corner shows connecting, connected (with a timer), connection lost (with a countdown) or couldn't connect. The tab shows a matching dot.
+  - **Auto-reconnect:** if a connected session drops, rterm reconnects with back-off (1, 2, 4, 8, 15, then every 30 seconds) until you leave on purpose. Typing `exit` on the remote side ends it. Ctrl+C or **Stop reconnecting** stops a reconnect.
+  - **Credentials stay in memory:** passwords and key passphrases are asked once and kept only in the helper's memory, so reconnects need no typing. They're erased when the session ends and gone when the tab or rterm closes. Nothing is saved to disk, and one-time codes are never kept.
+  - **How it works:** a small helper (`shim\ssh.exe`) runs Windows' own OpenSSH with your exact arguments, so `~/.ssh/config`, keys, ssh-agent and known_hosts work as before. `ssh host command` and other non-interactive uses run unchanged.
+  - **Troubleshooting:** set `RTERM_SSH_LOG` to a file path to log what the helper decides. Passwords are never logged.
+
 ## [1.1.1] - 2026-12-18
 
 ### Changed

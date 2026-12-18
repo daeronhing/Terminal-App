@@ -23,6 +23,68 @@ use crate::tabs::{Tab, Tabs};
 const GAP: f32 = 4.0;
 const ACCENT: Color32 = Color32::from_rgb(0x4a, 0x9e, 0xff);
 const RESIZE_STEP: f32 = 0.05;
+const SSH_GREEN: Color32 = Color32::from_rgb(0x3f, 0xb9, 0x50);
+const SSH_AMBER: Color32 = Color32::from_rgb(0xd2, 0x99, 0x22);
+const SSH_RED: Color32 = Color32::from_rgb(0xf8, 0x51, 0x49);
+
+fn ssh_color(state: &crate::ssh_status::State) -> Color32 {
+    use crate::ssh_status::State::*;
+    match state {
+        Connected { .. } => SSH_GREEN,
+        Connecting | Reconnecting { .. } => SSH_AMBER,
+        Lost { .. } | Failed { .. } => SSH_RED,
+    }
+}
+
+fn hms(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// Draws a pane's SSH status badge in its top-right corner. Returns true if
+/// "Stop reconnecting" was clicked.
+fn ssh_badge(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    pane: Rect,
+    session: &crate::ssh_status::Session,
+    pal: &crate::colors::Palette,
+) -> bool {
+    use crate::ssh_status::State::*;
+    let color = ssh_color(&session.state);
+    let now = std::time::Instant::now();
+    let detail = match &session.state {
+        Connecting => "Connecting…".to_owned(),
+        Connected { since } => format!("Connected · {}", hms(now - *since)),
+        Reconnecting { attempt } => format!("Reconnecting… (attempt {attempt})"),
+        Lost { attempt, retry_at } => format!(
+            "Connection lost · reconnecting in {}s (attempt {attempt})",
+            retry_at.saturating_duration_since(now).as_secs() + 1
+        ),
+        Failed { .. } => "Couldn't connect".to_owned(),
+    };
+    let reconnecting = matches!(session.state, Lost { .. } | Reconnecting { .. });
+    let font = egui::FontId::proportional(13.0);
+    let text = format!("SSH  {}  ·  {detail}", session.dest);
+    let galley = painter.layout_no_wrap(text, font, arr32(pal.foreground));
+    let button_w = if reconnecting { 122.0 } else { 0.0 };
+    let size = egui::vec2(galley.size().x + 34.0 + button_w, 24.0);
+    let badge = Rect::from_min_size(egui::pos2(pane.right() - size.x - 8.0, pane.top() + 6.0), size);
+    if badge.left() < pane.left() + 8.0 {
+        return false; // pane too narrow; the tab's dot still shows the state
+    }
+    let bg = arr32(pal.background);
+    painter.rect_filled(badge, 6.0, bg.gamma_multiply(0.92));
+    painter.rect_filled(badge, 6.0, color.gamma_multiply(0.16));
+    painter.rect_stroke(badge, 6.0, Stroke::new(1.0, color.gamma_multiply(0.8)), StrokeKind::Inside);
+    painter.circle_filled(egui::pos2(badge.left() + 13.0, badge.center().y), 4.0, color);
+    painter.galley(egui::pos2(badge.left() + 24.0, badge.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+    if reconnecting {
+        let button = Rect::from_min_size(egui::pos2(badge.right() - button_w - 3.0, badge.top() + 3.0), egui::vec2(button_w, size.y - 6.0));
+        return ui.put(button, egui::Button::new("Stop reconnecting").small()).clicked();
+    }
+    false
+}
 
 pub struct App {
     /// Settings as saved to config.toml (edited live by the Settings window).
@@ -67,6 +129,13 @@ pub struct App {
     /// Started by COM just to receive a hand-off: give up if none arrives.
     waiting_for_handoff: Option<std::time::Instant>,
     pub(crate) default_terminal: bool,
+    /// SSH status channel name (RTERM_IPC) and its updates.
+    ssh_ipc: String,
+    ssh_rx: Receiver<crate::ssh_status::Update>,
+    /// SSH sessions running in panes, as reported by the ssh helper.
+    ssh: HashMap<PaneId, crate::ssh_status::Session>,
+    /// Folder with the ssh helper as ssh.exe, put first on each tab's PATH.
+    shim: Option<std::path::PathBuf>,
 }
 
 impl App {
@@ -85,6 +154,7 @@ impl App {
         }
         ctx.set_theme(egui::Theme::Dark);
         let (tx, rx) = channel();
+        let (ssh_ipc, ssh_rx) = crate::ssh_status::serve(ctx.clone());
         let shell = cfg.shell_command();
         let keybinds = Keybinds::from_config(&cfg.keybindings);
         let mut app = Self {
@@ -120,6 +190,10 @@ impl App {
             handoffs,
             waiting_for_handoff: embedding.then(std::time::Instant::now),
             default_terminal: crate::handoff::is_default(),
+            ssh_ipc,
+            ssh_rx,
+            ssh: HashMap::new(),
+            shim: crate::ssh_status::shim_dir(),
         };
         if !embedding {
             app.new_tab();
@@ -136,6 +210,7 @@ impl App {
             args: &self.shell.1,
             scrollback: self.cfg.scrollback,
             cwd: self.start_dir.clone(),
+            env: crate::ssh_status::env(&self.ssh_ipc, id, self.shim.as_deref()),
             ctx: self.ctx.clone(),
             tx: self.tx.clone(),
         };
@@ -149,6 +224,46 @@ impl App {
                 None
             }
         }
+    }
+
+    /// Applies status reports from the ssh helper.
+    fn take_ssh_updates(&mut self) {
+        use crate::ssh_status::{Session, State};
+        while let Ok(u) = self.ssh_rx.try_recv() {
+            if !self.panes.contains_key(&u.pane) {
+                continue;
+            }
+            match u.state {
+                Some(state) => {
+                    // A full-screen remote program (vim, htop) died with the link: leave its screen.
+                    if matches!(state, State::Lost { .. }) {
+                        if let Some(pane) = self.panes.get(&u.pane) {
+                            let mut term = pane.term.lock();
+                            if term.mode().contains(TermMode::ALT_SCREEN) {
+                                let mut parser: alacritty_terminal::vte::ansi::Processor = Default::default();
+                                parser.advance(&mut *term, b"\x1b[?1049l");
+                            }
+                        }
+                    }
+                    self.ssh.insert(u.pane, Session { dest: u.dest, state });
+                }
+                None => {
+                    self.ssh.remove(&u.pane);
+                }
+            }
+        }
+        // A failed attempt stays on screen for a few seconds.
+        self.ssh.retain(|_, s| !matches!(s.state, State::Failed { at } if at.elapsed().as_secs() >= 8));
+        if !self.ssh.is_empty() {
+            // Keep the timers and countdowns ticking.
+            self.ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
+    }
+
+    /// Status colour for a tab's SSH session (its focused pane first).
+    fn tab_ssh_color(&self, tab: &Tab) -> Option<Color32> {
+        let s = self.ssh.get(&tab.focused).or_else(|| tab.root.leaves().iter().find_map(|p| self.ssh.get(p)))?;
+        Some(ssh_color(&s.state))
     }
 
     /// Opens each console session Windows handed over as a new tab.
@@ -189,6 +304,7 @@ impl App {
 
     fn close_pane(&mut self, id: PaneId) {
         self.panes.remove(&id);
+        self.ssh.remove(&id);
         self.tabs.remove_pane(id);
         if self.tabs.list.is_empty() {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -481,8 +597,18 @@ impl App {
                     }
                 } else {
                     let title = self.tab_title(tab);
+                    let text: egui::WidgetText = match self.tab_ssh_color(tab) {
+                        Some(color) => {
+                            let font = egui::TextStyle::Button.resolve(ui.style());
+                            let mut job = egui::text::LayoutJob::default();
+                            job.append("● ", 0.0, egui::TextFormat::simple(font.clone(), color));
+                            job.append(&format!("{title} "), 0.0, egui::TextFormat::simple(font, ui.visuals().text_color()));
+                            job.into()
+                        }
+                        None => format!(" {title} ").into(),
+                    };
                     let label = ui
-                        .selectable_label(i == self.tabs.active, format!(" {title} "))
+                        .selectable_label(i == self.tabs.active, text)
                         .on_hover_text("Double-click to rename");
                     if label.double_clicked() {
                         rename = Some(i);
@@ -557,8 +683,12 @@ impl App {
         let mut menu_action = None;
         let (scroll, pointer) = ui.input(|i| (i.smooth_scroll_delta.y, i.pointer.hover_pos()));
 
-        for (id, rect) in self.rects.clone() {
+        for (id, full) in self.rects.clone() {
             let Some(pane) = self.panes.get_mut(&id) else { continue };
+            // An SSH session gets a status badge in the pane's corner. It floats over the
+            // text rather than taking a row: resizing the console repaints and duplicates output.
+            let ssh = self.ssh.get(&id).cloned();
+            let rect = full;
             pane.resize(m.grid_size(rect), m.cell_px(ppp));
 
             // Mouse: focus, selection, copy/paste, scrolling.
@@ -623,9 +753,16 @@ impl App {
             }
 
             draw_pane(&painter, rect, pane, &m, &self.cfg.palette, id == focused);
+            if let Some(session) = &ssh {
+                if ssh_badge(ui, &painter, rect, session, &self.cfg.palette) {
+                    // Same as pressing Ctrl+C: the helper stops reconnecting.
+                    pane.write_input(b"\x03".to_vec());
+                    new_focus = Some(id);
+                }
+            }
             if multi {
                 let color = if id == focused { ACCENT } else { Color32::from_gray(0x40) };
-                painter.rect_stroke(rect, 0.0, Stroke::new(1.0, color), StrokeKind::Outside);
+                painter.rect_stroke(full, 0.0, Stroke::new(1.0, color), StrokeKind::Outside);
             }
         }
         if let (Some(id), Some(tab)) = (new_focus, self.tabs.active_mut()) {
@@ -665,6 +802,7 @@ impl eframe::App for App {
         }
 
         self.take_handoffs();
+        self.take_ssh_updates();
         self.handle_term_events();
         self.handle_keyboard();
         self.handle_term_events();
