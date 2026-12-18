@@ -14,6 +14,9 @@ mod settings_ui;
 mod tabs;
 mod titlebar;
 
+/// The app version, from Cargo.toml (single source of truth).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn main() -> eframe::Result {
     let cfg = config::Config::load();
     let options = eframe::NativeOptions {

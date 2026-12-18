@@ -49,6 +49,7 @@ pub struct App {
     pub(crate) capturing: Option<Action>,
     pub(crate) show_settings: bool,
     pub(crate) show_keybindings: bool,
+    pub(crate) show_about: bool,
     pub(crate) fonts: Option<Vec<FontInfo>>,
     pub(crate) fonts_rx: Option<Receiver<Vec<FontInfo>>>,
     pub(crate) mono_only: bool,
@@ -93,6 +94,7 @@ impl App {
             capturing: None,
             show_settings: false,
             show_keybindings: false,
+            show_about: false,
             fonts: None,
             fonts_rx: None,
             mono_only: true,
@@ -643,6 +645,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.settings_window(&ctx);
         self.keybindings_window(&ctx);
+        self.about_window(&ctx);
         self.autosave(&ctx);
 
         let title = self.tabs.active().map(|t| self.tab_title(t)).unwrap_or_default();

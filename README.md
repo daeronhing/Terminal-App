@@ -6,6 +6,10 @@ A small Windows terminal written in Rust, with tabs and split panes.
 - The window, tab bar and rendering use [`egui`/`eframe`](https://crates.io/crates/eframe).
 - The default shell is **Nushell** (`nu.exe`). If Nushell isn't installed it falls back to Git Bash, then `cmd.exe`.
 
+## Versioning
+
+rterm follows [Semantic Versioning](https://semver.org). The current version appears in **Help → About**, the exe's file properties and the installer's file name. [CHANGELOG.md](CHANGELOG.md) lists what changed in each release, and every release has a matching git tag (`v1.0.0`, …).
+
 ## Build and run
 
 ```powershell
@@ -39,6 +43,7 @@ The installer script is `installer\rterm.iss`. To regenerate the app icon (`asse
 - **Edit:** copy, paste
 - **View:** splits, tab switching, font size
 - **Keys:** a quick list of every current hotkey
+- **Help:** About rterm (version, shell, config location)
 
 Each menu item shows its current shortcut.
 

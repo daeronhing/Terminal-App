@@ -62,6 +62,11 @@ impl App {
                     chosen = Some(Action::OpenKeybindings);
                 }
             });
+            ui.menu_button("Help", |ui| {
+                if ui.button("About rterm").clicked() {
+                    self.show_about = true;
+                }
+            });
         });
         if let Some(a) = chosen {
             self.run(a);
@@ -84,6 +89,25 @@ impl App {
         }
         self.keybinds.set(action, chord);
         self.dirty = true;
+    }
+
+    pub(crate) fn about_window(&mut self, ctx: &Context) {
+        let mut open = self.show_about;
+        Window::new("About rterm").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+            ui.heading(format!("rterm {}", crate::VERSION));
+            ui.label(env!("CARGO_PKG_DESCRIPTION"));
+            ui.add_space(6.0);
+            let shell = self.cfg.shell_command().0;
+            Grid::new("about").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                ui.weak("Shell");
+                ui.label(shell);
+                ui.end_row();
+                ui.weak("Config");
+                ui.label(crate::config::config_path().map(|p| p.display().to_string()).unwrap_or_default());
+                ui.end_row();
+            });
+        });
+        self.show_about = open;
     }
 
     pub(crate) fn keybindings_window(&mut self, ctx: &Context) {
