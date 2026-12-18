@@ -1,0 +1,23 @@
+// No console window in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod colors;
+mod config;
+mod input;
+mod layout;
+mod pane;
+mod render;
+mod tabs;
+
+fn main() -> eframe::Result {
+    let cfg = config::Config::load();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("rterm")
+            .with_inner_size([1100.0, 680.0])
+            .with_min_inner_size([320.0, 200.0]),
+        ..Default::default()
+    };
+    eframe::run_native("rterm", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, cfg)))))
+}
