@@ -44,6 +44,8 @@ Name: "installnu"; Description: "Install Nushell (rterm's default shell) with wi
 
 [Files]
 Source: "..\target\release\rterm.exe"; DestDir: "{app}"; Flags: ignoreversion
+; The ssh helper: rterm puts {app}\shim first on each tab's PATH, so `ssh` gets status and auto-reconnect.
+Source: "..\target\release\rterm-ssh.exe"; DestDir: "{app}\shim"; DestName: "ssh.exe"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
 
 [Icons]

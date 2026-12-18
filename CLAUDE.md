@@ -2,6 +2,10 @@
 
 rterm is a Windows terminal written in Rust with egui/eframe and alacritty_terminal. See README.md for the features and the file layout.
 
+## Branches
+
+Never commit directly to `main`. Each feature or fix gets its own branch, cut from `main` and named `feature/<name>` or `fix/<name>`. Do the work there, including the version bump and the CHANGELOG entry, and commit on that branch. Merge into `main` with `git merge --no-ff` and create the release tag only after the user says to merge.
+
 ## Versioning (required for every update)
 
 rterm uses [Semantic Versioning](https://semver.org). The only place the version is stored is `version` in `Cargo.toml`. These all read it from there:
@@ -20,7 +24,7 @@ Every change that is committed must also bump the version.
 3. Add an entry to `CHANGELOG.md`:
    - Put it under a new `## [x.y.z] - YYYY-MM-DD` heading, below `## [Unreleased]`.
    - Use the Added / Changed / Fixed / Removed sections.
-4. Commit, then create an annotated tag: `git tag -a vX.Y.Z -m "rterm X.Y.Z"`.
+4. Commit on the feature branch. After the user approves the merge into `main`, create an annotated tag on `main`: `git tag -a vX.Y.Z -m "rterm X.Y.Z"`.
 5. Rebuild the installer with `.\build-installer.ps1`, which produces `dist\rterm-setup-X.Y.Z.exe`.
 
 When the user asks for several changes before a commit, make one bump that covers all of them.

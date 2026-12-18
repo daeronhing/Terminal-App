@@ -6,6 +6,25 @@ A small Windows terminal written in Rust, with tabs and split panes.
 - The window, tab bar and rendering use [`egui`/`eframe`](https://crates.io/crates/eframe).
 - The default shell is **Nushell** (`nu.exe`). If Nushell isn't installed it falls back to Git Bash, then `cmd.exe`.
 
+## SSH sessions
+
+Type `ssh` in any rterm tab as usual. rterm adds the following on top:
+
+- **Status:** a badge in the pane's top-right corner shows the connection state, and the tab shows a matching dot.
+  - Green: connected, with the session time.
+  - Amber: connecting or reconnecting.
+  - Red: connection lost (with a countdown), or couldn't connect.
+- **Auto-reconnect:** if the connection drops, rterm reconnects by itself until you end the session.
+  - Type `exit` on the remote side to end it normally.
+  - Press Ctrl+C or click **Stop reconnecting** while it's waiting to give up.
+  - rterm doesn't retry a connection that never succeeded, for example a wrong password or an unreachable host.
+- **Passwords and passphrases:** rterm asks for each one once, without echoing it, and keeps it only in memory so reconnects are automatic.
+  - It's erased when the session ends and gone when the tab or rterm closes.
+  - It's never written to disk.
+  - One-time codes and host-key questions are asked every time.
+
+Behind the scenes, rterm puts a small helper named `ssh.exe` first on each tab's PATH. The helper runs Windows' built-in OpenSSH with exactly your arguments, so your `~/.ssh/config`, keys and ssh-agent keep working. A remote command (`ssh host uptime`) runs untouched, without status or reconnect. Git Bash puts its own `ssh` first on PATH, so these extras don't apply in Git Bash tabs.
+
 ## Make rterm your default terminal
 
 - **Default terminal:** turn on **Settings → Use rterm as the Windows default terminal**, or tick it in the installer. After that, anything that opens a console window opens as a tab in rterm instead: `cmd`, PowerShell, `.bat` files, console apps and the Run dialog.

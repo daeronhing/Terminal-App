@@ -10,8 +10,10 @@ mod input;
 mod keybinds;
 mod layout;
 mod pane;
+mod pipe;
 mod render;
 mod settings_ui;
+mod ssh_status;
 mod tabs;
 mod titlebar;
 
