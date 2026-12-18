@@ -55,6 +55,10 @@ pub struct App {
     /// Config changed and should be written to disk.
     pub(crate) dirty: bool,
     pub(crate) status: Option<String>,
+    /// Tab being renamed and the text typed so far.
+    renaming: Option<(usize, String)>,
+    /// Title-bar colours last sent to Windows.
+    titlebar: Option<([u8; 3], [u8; 3])>,
 }
 
 impl App {
@@ -94,6 +98,8 @@ impl App {
             mono_only: true,
             dirty: false,
             status: None,
+            renaming: None,
+            titlebar: None,
         };
         app.new_tab();
         app
@@ -198,6 +204,7 @@ impl App {
                 }
             }
             NextTab => self.tabs.next(),
+            RenameTab => self.start_rename(self.tabs.active),
             PrevTab => self.tabs.prev(),
             GotoTab(n) => self.tabs.goto(n as usize - 1),
             SplitRight => self.split(Axis::Horizontal),
@@ -230,6 +237,13 @@ impl App {
                 self.status = None;
                 self.show_keybindings = true;
             }
+        }
+    }
+
+    fn start_rename(&mut self, i: usize) {
+        if let Some(tab) = self.tabs.list.get(i) {
+            let current = tab.name.clone().unwrap_or_else(|| self.auto_title(tab));
+            self.renaming = Some((i, current));
         }
     }
 
@@ -382,9 +396,14 @@ impl App {
         }
     }
 
-    fn tab_title(&self, tab: &Tab) -> String {
+    /// The shell's own title for a tab (last path component of its focused pane's title).
+    fn auto_title(&self, tab: &Tab) -> String {
         let t = self.panes.get(&tab.focused).map(|p| p.title.as_str()).unwrap_or("shell");
-        let t = t.rsplit(['\\', '/']).next().unwrap_or(t);
+        t.rsplit(['\\', '/']).next().unwrap_or(t).to_owned()
+    }
+
+    fn tab_title(&self, tab: &Tab) -> String {
+        let t = tab.name.clone().unwrap_or_else(|| self.auto_title(tab));
         let mut s: String = t.chars().take(24).collect();
         if t.chars().count() > 24 {
             s.push('…');
@@ -399,11 +418,45 @@ impl App {
         let mut switch = None;
         let mut close = None;
         let mut add = false;
+        let mut rename = None;
+        let mut reset_name = None;
+        let mut commit = None;
+        let mut cancel = false;
         ui.horizontal(|ui| {
             for (i, tab) in self.tabs.list.iter().enumerate() {
-                let title = self.tab_title(tab);
-                if ui.selectable_label(i == self.tabs.active, format!(" {title} ")).clicked() {
-                    switch = Some(i);
+                if let Some((ri, text)) = self.renaming.as_mut().filter(|(ri, _)| *ri == i) {
+                    let id = ui.make_persistent_id(("rename", *ri));
+                    let edit = ui.add(egui::TextEdit::singleline(text).id(id).desired_width(160.0));
+                    if !edit.has_focus() && !edit.lost_focus() {
+                        edit.request_focus();
+                    }
+                    if ui.input(|inp| inp.key_pressed(Key::Escape)) {
+                        cancel = true;
+                    } else if edit.lost_focus() {
+                        commit = Some((i, text.trim().to_owned()));
+                    }
+                } else {
+                    let title = self.tab_title(tab);
+                    let label = ui
+                        .selectable_label(i == self.tabs.active, format!(" {title} "))
+                        .on_hover_text("Double-click to rename");
+                    if label.double_clicked() {
+                        rename = Some(i);
+                    } else if label.clicked() {
+                        switch = Some(i);
+                    }
+                    label.context_menu(|ui| {
+                        if ui.button("Rename tab…").clicked() {
+                            rename = Some(i);
+                        }
+                        if tab.name.is_some() && ui.button("Use automatic name").clicked() {
+                            reset_name = Some(i);
+                        }
+                        ui.separator();
+                        if ui.button("Close tab").clicked() {
+                            close = Some(i);
+                        }
+                    });
                 }
                 if ui.small_button("×").on_hover_text("Close tab (Ctrl+Shift+W closes pane)").clicked() {
                     close = Some(i);
@@ -416,6 +469,24 @@ impl App {
         });
         if let Some(i) = switch {
             self.tabs.goto(i);
+        }
+        if cancel {
+            self.renaming = None;
+        } else if let Some((i, name)) = commit {
+            self.renaming = None;
+            if let Some(tab) = self.tabs.list.get_mut(i) {
+                // An empty name goes back to the shell's own title.
+                tab.name = (!name.is_empty()).then_some(name);
+            }
+        }
+        if let Some(i) = reset_name {
+            if let Some(tab) = self.tabs.list.get_mut(i) {
+                tab.name = None;
+            }
+        }
+        if let Some(i) = rename {
+            self.tabs.goto(i);
+            self.start_rename(i);
         }
         if let Some(i) = close {
             self.close_tab(i);
@@ -439,6 +510,7 @@ impl App {
         let ppp = ctx.pixels_per_point();
         let multi = self.rects.len() > 1;
         let mut new_focus = None;
+        let mut menu_action = None;
         let (scroll, pointer) = ui.input(|i| (i.smooth_scroll_delta.y, i.pointer.hover_pos()));
 
         for (id, rect) in self.rects.clone() {
@@ -473,27 +545,24 @@ impl App {
             } else if resp.clicked() {
                 pane.term.lock().selection = None;
             }
-            if resp.secondary_clicked() {
-                // Windows Terminal style: right-click copies a selection, otherwise pastes.
-                let text = {
-                    let mut term = pane.term.lock();
-                    let t = term.selection_to_string();
-                    term.selection = None;
-                    t
+            // Right-click opens a menu; it never pastes on its own.
+            let has_selection = pane.term.lock().selection.as_ref().is_some_and(|s| !s.is_empty());
+            resp.context_menu(|ui| {
+                let mut item = |ui: &mut egui::Ui, label: &str, action: Action, enabled: bool| {
+                    let shortcut = self.keybinds.get(action).map(|c| c.to_string()).unwrap_or_default();
+                    if ui.add_enabled(enabled, egui::Button::new(label).shortcut_text(shortcut)).clicked() {
+                        menu_action = Some(action);
+                    }
                 };
-                match text {
-                    Some(t) if !t.is_empty() => {
-                        if let Some(cb) = self.clipboard.as_mut() {
-                            let _ = cb.set_text(t);
-                        }
-                    }
-                    _ => {
-                        if let Some(t) = self.clipboard.as_mut().and_then(|cb| cb.get_text().ok()) {
-                            pane.paste(&t);
-                        }
-                    }
-                }
-            }
+                item(ui, "Copy", Action::Copy, has_selection);
+                item(ui, "Paste", Action::Paste, true);
+                ui.separator();
+                item(ui, "Split side by side", Action::SplitRight, true);
+                item(ui, "Split top / bottom", Action::SplitDown, true);
+                ui.separator();
+                item(ui, "Rename tab…", Action::RenameTab, true);
+                item(ui, "Close pane", Action::ClosePane, true);
+            });
             if scroll != 0.0 && pointer.is_some_and(|p| rect.contains(p)) {
                 let lines = (scroll / m.ch).round() as i32;
                 if lines != 0 {
@@ -518,6 +587,9 @@ impl App {
         if let (Some(id), Some(tab)) = (new_focus, self.tabs.active_mut()) {
             tab.focused = id;
         }
+        if let Some(action) = menu_action {
+            self.run(action);
+        }
     }
 }
 
@@ -541,7 +613,13 @@ impl eframe::App for App {
         arr32(self.cfg.palette.background).to_normalized_gamma_f32()
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let colors = (self.cfg.palette.background, self.cfg.palette.foreground);
+        if self.titlebar != Some(colors) {
+            crate::titlebar::apply(frame, colors.0, colors.1);
+            self.titlebar = Some(colors);
+        }
+
         self.handle_term_events();
         self.handle_keyboard();
         self.handle_term_events();

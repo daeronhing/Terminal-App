@@ -15,6 +15,24 @@ cargo build --release
 
 Run the tests with `cargo test`.
 
+## Windows installer
+
+```powershell
+winget install JRSoftware.InnoSetup   # one-time
+.\build-installer.ps1
+```
+
+`build-installer.ps1` builds the release exe and writes `dist\rterm-setup-<version>.exe`, taking the version from `Cargo.toml`. The installer:
+
+- installs for the current user by default, with no admin prompt. You can choose "all users" in the dialog instead.
+- adds a Start menu shortcut, plus a desktop shortcut if you tick it.
+- offers to install Nushell with winget, but only when Nushell isn't already installed.
+- registers an uninstaller in *Settings → Apps*. Uninstalling keeps your settings in `%APPDATA%\rterm`.
+
+It also supports silent installs: `rterm-setup-0.1.0.exe /VERYSILENT /CURRENTUSER`.
+
+The installer script is `installer\rterm.iss`. To regenerate the app icon (`assets\icon.ico` / `icon.png`), run `python tools\make_icon.py`.
+
 ## Menu bar
 
 - **File:** new tab, close pane, Settings…, Keybindings…, Exit
@@ -47,6 +65,7 @@ Every hotkey below can be changed:
 | New tab | `Ctrl+Shift+T` |
 | Close pane (closes the tab when it's the last pane) | `Ctrl+Shift+W` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Rename tab | `Ctrl+Shift+R` (or double-click the tab) |
 | Go to tab 1–9 | `Ctrl+Alt+1` … `Ctrl+Alt+9` |
 | Split side by side | `Alt+Shift+=` |
 | Split top / bottom | `Alt+Shift+-` |
@@ -60,13 +79,16 @@ Every hotkey below can be changed:
 Mouse controls:
 - Click a pane to focus it.
 - Drag to select text. Double-click selects a word.
-- Right-click copies the selection, or pastes when nothing is selected.
+- Right-click a pane to open a menu: Copy, Paste, splits, Rename tab, Close pane. Right-clicking never pastes by itself.
+- Double-click a tab to rename it. Enter saves the name, Esc cancels, and an empty name goes back to the shell's own title. Right-clicking a tab offers Rename, Use automatic name and Close.
+
+The Windows title bar takes its colours from the palette's background and text. On a dark palette the minimise, maximise and close buttons turn light so they stay visible. Windows 10 only gets the dark/light switch, because it can't colour the title bar.
 
 Typing `exit` in a shell closes its pane.
 
 ## Configuration
 
-Settings live in `config.toml` next to `rterm.exe`. The Settings and Keybindings windows write this file. You can also edit it by hand; every field is optional:
+Settings live in `%APPDATA%\rterm\config.toml`. If a `config.toml` exists next to `rterm.exe`, rterm uses that file instead (portable mode). The Settings and Keybindings windows write the file, and **Open config folder** in Settings shows you where it is. You can also edit it by hand; every field is optional:
 
 ```toml
 shell = 'C:\Program Files\Git\bin\bash.exe'   # default: nu.exe

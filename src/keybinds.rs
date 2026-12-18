@@ -10,6 +10,7 @@ pub enum Action {
     ClosePane,
     NextTab,
     PrevTab,
+    RenameTab,
     GotoTab(u8),
     SplitRight,
     SplitDown,
@@ -35,7 +36,7 @@ pub enum Action {
 impl Action {
     pub fn all() -> Vec<Action> {
         use Action::*;
-        let mut v = vec![NewTab, ClosePane, NextTab, PrevTab];
+        let mut v = vec![NewTab, ClosePane, NextTab, PrevTab, RenameTab];
         v.extend((1..=9).map(GotoTab));
         v.extend([
             SplitRight, SplitDown, FocusLeft, FocusRight, FocusUp, FocusDown, ResizeLeft, ResizeRight, ResizeUp,
@@ -54,6 +55,7 @@ impl Action {
             ClosePane => "close_pane".into(),
             NextTab => "next_tab".into(),
             PrevTab => "prev_tab".into(),
+            RenameTab => "rename_tab".into(),
             SplitRight => "split_right".into(),
             SplitDown => "split_down".into(),
             FocusLeft => "focus_left".into(),
@@ -84,6 +86,7 @@ impl Action {
             ClosePane => "Close pane".into(),
             NextTab => "Next tab".into(),
             PrevTab => "Previous tab".into(),
+            RenameTab => "Rename tab".into(),
             SplitRight => "Split side by side".into(),
             SplitDown => "Split top / bottom".into(),
             FocusLeft => "Focus pane left".into(),
@@ -109,7 +112,7 @@ impl Action {
     pub fn group(self) -> &'static str {
         use Action::*;
         match self {
-            NewTab | ClosePane | NextTab | PrevTab | GotoTab(_) => "Tabs",
+            NewTab | ClosePane | NextTab | PrevTab | RenameTab | GotoTab(_) => "Tabs",
             SplitRight | SplitDown | FocusLeft | FocusRight | FocusUp | FocusDown | ResizeLeft | ResizeRight
             | ResizeUp | ResizeDown => "Panes",
             Copy | Paste | ScrollPageUp | ScrollPageDown => "Terminal",
@@ -206,6 +209,7 @@ impl Default for Keybinds {
         set(ClosePane, Key::W, true, true, false);
         set(NextTab, Key::Tab, true, false, false);
         set(PrevTab, Key::Tab, true, true, false);
+        set(RenameTab, Key::R, true, true, false);
         let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
         for (i, k) in digits.into_iter().enumerate() {
             set(GotoTab(i as u8 + 1), k, true, false, true);

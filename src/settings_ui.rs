@@ -225,6 +225,12 @@ impl App {
                     self.cfg.palette = d.palette;
                     self.cfg.palette_name = d.palette_name;
                 }
+                if ui.button("Open config folder").clicked() {
+                    if let Some(dir) = crate::config::config_path().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+                    }
+                }
                 if let Some(s) = &self.status {
                     ui.weak(s);
                 }

@@ -12,6 +12,7 @@ mod pane;
 mod render;
 mod settings_ui;
 mod tabs;
+mod titlebar;
 
 fn main() -> eframe::Result {
     let cfg = config::Config::load();
@@ -19,7 +20,10 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("rterm")
             .with_inner_size([1100.0, 680.0])
-            .with_min_inner_size([320.0, 200.0]),
+            .with_min_inner_size([320.0, 200.0])
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default(),
+            ),
         ..Default::default()
     };
     eframe::run_native("rterm", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, cfg)))))

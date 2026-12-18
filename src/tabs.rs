@@ -5,11 +5,13 @@ use crate::layout::{Axis, Node, PaneId};
 pub struct Tab {
     pub root: Node,
     pub focused: PaneId,
+    /// Name set by the user; `None` shows the shell's own title.
+    pub name: Option<String>,
 }
 
 impl Tab {
     pub fn new(pane: PaneId) -> Self {
-        Self { root: Node::Leaf(pane), focused: pane }
+        Self { root: Node::Leaf(pane), focused: pane, name: None }
     }
 
     pub fn split(&mut self, axis: Axis, new_pane: PaneId) {

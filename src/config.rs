@@ -1,4 +1,6 @@
-//! User configuration: `config.toml` next to `rterm.exe` (all fields optional).
+//! User configuration (all fields optional), read from:
+//! - `config.toml` next to `rterm.exe`, if it exists (portable mode), else
+//! - `%APPDATA%\rterm\config.toml` (normal installs; Program Files isn't writable).
 //!
 //! ```toml
 //! shell = "C:\\Program Files\\Git\\bin\\bash.exe"
@@ -69,7 +71,10 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<PathBuf, String> {
-        let path = config_path().ok_or("cannot locate rterm.exe's folder")?;
+        let path = config_path().ok_or("cannot locate a config folder")?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
         let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(path)
@@ -103,8 +108,13 @@ impl Config {
 /// `font_path` value selecting egui's built-in font.
 pub const BUILTIN_FONT: &str = "builtin";
 
-fn config_path() -> Option<PathBuf> {
-    Some(std::env::current_exe().ok()?.parent()?.join("config.toml"))
+pub fn config_path() -> Option<PathBuf> {
+    let portable = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("config.toml")));
+    if let Some(p) = portable.filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(appdata).join("rterm").join("config.toml"))
 }
 
 fn find_nu() -> Option<PathBuf> {
