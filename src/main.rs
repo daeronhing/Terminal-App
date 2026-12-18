@@ -4,10 +4,13 @@
 mod app;
 mod colors;
 mod config;
+mod fonts;
 mod input;
+mod keybinds;
 mod layout;
 mod pane;
 mod render;
+mod settings_ui;
 mod tabs;
 
 fn main() -> eframe::Result {

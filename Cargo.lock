@@ -2756,6 +2756,7 @@ dependencies = [
  "egui",
  "serde",
  "toml",
+ "ttf-parser",
 ]
 
 [[package]]

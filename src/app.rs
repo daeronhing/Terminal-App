@@ -10,9 +10,11 @@ use alacritty_terminal::index::Side;
 use alacritty_terminal::term::TermMode;
 use egui::{Color32, Event, Key, Modifiers, Rect, Sense, Stroke, StrokeKind};
 
-use crate::colors::{BACKGROUND, c32, slot};
+use crate::colors::arr32;
 use crate::config::Config;
+use crate::fonts::{self, FontInfo};
 use crate::input::key_bytes;
+use crate::keybinds::{Action, Chord, Keybinds};
 use crate::layout::{Axis, Dir, PaneId, neighbor};
 use crate::pane::{Pane, SpawnArgs};
 use crate::render::{Metrics, draw_pane};
@@ -23,16 +25,17 @@ const ACCENT: Color32 = Color32::from_rgb(0x4a, 0x9e, 0xff);
 const RESIZE_STEP: f32 = 0.05;
 
 pub struct App {
-    cfg: Config,
+    /// Settings as saved to config.toml (edited live by the Settings window).
+    pub(crate) cfg: Config,
     shell: (String, Vec<String>),
     tabs: Tabs,
     panes: HashMap<PaneId, Pane>,
     next_id: PaneId,
     tx: Sender<(PaneId, TermEvent)>,
     rx: Receiver<(PaneId, TermEvent)>,
-    ctx: egui::Context,
-    font_size: f32,
-    metrics: Option<(f32, Metrics)>,
+    pub(crate) ctx: egui::Context,
+    /// Current font size (Ctrl+=/- change it temporarily; Settings changes cfg.font_size too).
+    pub(crate) font_size: f32,
     /// Keyboard events taken from egui before it can use them (Tab focus etc).
     pending: Vec<Event>,
     swallow_text: bool,
@@ -40,15 +43,31 @@ pub struct App {
     clipboard: Option<arboard::Clipboard>,
     rects: Vec<(PaneId, Rect)>,
     error: Option<String>,
+
+    pub(crate) keybinds: Keybinds,
+    /// The action waiting for a new key chord in the Keybindings window.
+    pub(crate) capturing: Option<Action>,
+    pub(crate) show_settings: bool,
+    pub(crate) show_keybindings: bool,
+    pub(crate) fonts: Option<Vec<FontInfo>>,
+    pub(crate) fonts_rx: Option<Receiver<Vec<FontInfo>>>,
+    pub(crate) mono_only: bool,
+    /// Config changed and should be written to disk.
+    pub(crate) dirty: bool,
+    pub(crate) status: Option<String>,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, cfg: Config) -> Self {
         let ctx = cc.egui_ctx.clone();
-        install_font(&ctx, &cfg);
-        ctx.set_visuals(egui::Visuals::dark());
+        let mut error = None;
+        if let Err(e) = fonts::install(&ctx, cfg.font_file().as_deref()) {
+            error = Some(format!("Font: {e}"));
+        }
+        ctx.set_theme(egui::Theme::Dark);
         let (tx, rx) = channel();
         let shell = cfg.shell_command();
+        let keybinds = Keybinds::from_config(&cfg.keybindings);
         let mut app = Self {
             font_size: cfg.font_size,
             cfg,
@@ -58,14 +77,23 @@ impl App {
             next_id: 1,
             tx,
             rx,
+
             ctx,
-            metrics: None,
             pending: Vec::new(),
             swallow_text: false,
             last_mods: Modifiers::NONE,
             clipboard: arboard::Clipboard::new().ok(),
             rects: Vec::new(),
-            error: None,
+            error,
+            keybinds,
+            capturing: None,
+            show_settings: false,
+            show_keybindings: false,
+            fonts: None,
+            fonts_rx: None,
+            mono_only: true,
+            dirty: false,
+            status: None,
         };
         app.new_tab();
         app
@@ -151,62 +179,78 @@ impl App {
 
     /// Returns true if the key was an app hotkey.
     fn hotkey(&mut self, key: Key, m: Modifiers) -> bool {
-        let ctrl = m.ctrl && !m.alt;
-        match key {
-            // Tabs
-            Key::T if ctrl && m.shift => self.new_tab(),
-            Key::W if ctrl && m.shift => {
+        match self.keybinds.find(key, m) {
+            Some(action) => {
+                self.run(action);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(crate) fn run(&mut self, action: Action) {
+        use Action::*;
+        match action {
+            NewTab => self.new_tab(),
+            ClosePane => {
                 if let Some(id) = self.focused() {
                     self.close_pane(id);
                 }
             }
-            Key::Tab if ctrl && m.shift => self.tabs.prev(),
-            Key::Tab if ctrl => self.tabs.next(),
-            Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 | Key::Num7 | Key::Num8
-            | Key::Num9
-                if m.ctrl && m.alt && !m.shift =>
-            {
-                let n = key.name().parse::<usize>().unwrap_or(1);
-                self.tabs.goto(n - 1);
-            }
-            // Splits
-            Key::Equals | Key::Plus if m.alt && m.shift && !m.ctrl => self.split(Axis::Horizontal),
-            Key::Minus if m.alt && m.shift && !m.ctrl => self.split(Axis::Vertical),
-            // Pane focus / resize
-            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown if m.alt && !m.ctrl => {
-                let dir = match key {
-                    Key::ArrowLeft => Dir::Left,
-                    Key::ArrowRight => Dir::Right,
-                    Key::ArrowUp => Dir::Up,
-                    _ => Dir::Down,
-                };
-                let rects = self.rects.clone();
-                if let Some(tab) = self.tabs.active_mut() {
-                    if m.shift {
-                        tab.root.resize(tab.focused, dir, RESIZE_STEP);
-                    } else if let Some(n) = neighbor(&rects, tab.focused, dir) {
-                        tab.focused = n;
-                    }
-                }
-            }
-            // Clipboard
-            Key::C if ctrl && m.shift => self.copy_selection(),
-            Key::V if ctrl && m.shift => self.paste_clipboard(),
-            // Scrollback
-            Key::PageUp | Key::PageDown if m.shift && !m.ctrl && !m.alt => {
+            NextTab => self.tabs.next(),
+            PrevTab => self.tabs.prev(),
+            GotoTab(n) => self.tabs.goto(n as usize - 1),
+            SplitRight => self.split(Axis::Horizontal),
+            SplitDown => self.split(Axis::Vertical),
+            FocusLeft => self.move_focus(Dir::Left),
+            FocusRight => self.move_focus(Dir::Right),
+            FocusUp => self.move_focus(Dir::Up),
+            FocusDown => self.move_focus(Dir::Down),
+            ResizeLeft => self.resize_focused(Dir::Left),
+            ResizeRight => self.resize_focused(Dir::Right),
+            ResizeUp => self.resize_focused(Dir::Up),
+            ResizeDown => self.resize_focused(Dir::Down),
+            Copy => self.copy_selection(),
+            Paste => self.paste_clipboard(),
+            ScrollPageUp | ScrollPageDown => {
                 if let Some(p) = self.focused_pane() {
                     let rows = p.size.rows as i32;
-                    let delta = if key == Key::PageUp { rows } else { -rows };
+                    let delta = if action == ScrollPageUp { rows } else { -rows };
                     p.term.lock().scroll_display(Scroll::Delta(delta));
                 }
             }
-            // Font size
-            Key::Equals | Key::Plus if ctrl && !m.shift => self.set_font_size(self.font_size + 1.0),
-            Key::Minus if ctrl && !m.shift => self.set_font_size(self.font_size - 1.0),
-            Key::Num0 if ctrl && !m.shift => self.set_font_size(self.cfg.font_size),
-            _ => return false,
+            FontBigger => self.set_font_size(self.font_size + 1.0),
+            FontSmaller => self.set_font_size(self.font_size - 1.0),
+            FontReset => self.set_font_size(self.cfg.font_size),
+            OpenSettings => {
+                self.status = None;
+                self.show_settings = true;
+            }
+            OpenKeybindings => {
+                self.status = None;
+                self.show_keybindings = true;
+            }
         }
-        true
+    }
+
+    fn move_focus(&mut self, dir: Dir) {
+        let rects = self.rects.clone();
+        if let Some(tab) = self.tabs.active_mut() {
+            if let Some(n) = neighbor(&rects, tab.focused, dir) {
+                tab.focused = n;
+            }
+        }
+    }
+
+    fn resize_focused(&mut self, dir: Dir) {
+        if let Some(tab) = self.tabs.active_mut() {
+            tab.root.resize(tab.focused, dir, RESIZE_STEP);
+        }
+    }
+
+    /// Shortcut text for menus.
+    pub(crate) fn shortcut(&self, a: Action) -> String {
+        self.keybinds.get(a).map(|c| c.to_string()).unwrap_or_default()
     }
 
     fn handle_keyboard(&mut self) {
@@ -218,6 +262,19 @@ impl App {
                     }
                     self.last_mods = modifiers;
                     self.swallow_text = false;
+                    if let Some(action) = self.capturing {
+                        if Chord::is_modifier_key(key) {
+                            continue;
+                        }
+                        self.swallow_text = true;
+                        self.capturing = None;
+                        if key == Key::Escape && !modifiers.any() {
+                            continue;
+                        }
+                        let chord = Chord::from_event(physical_key.unwrap_or(key), modifiers);
+                        self.bind(action, Some(chord));
+                        continue;
+                    }
                     // Try the logical key, then the physical one, so Shift (e.g. '-' vs '_')
                     // or the keyboard layout doesn't change which shortcut fires.
                     let handled = self.hotkey(key, modifiers)
@@ -250,6 +307,16 @@ impl App {
                 }
                 // egui-winit turns Ctrl+C / Ctrl+X / Ctrl+V into these; in a terminal
                 // Ctrl+C and Ctrl+X are control characters and Ctrl+V pastes.
+                Event::Copy | Event::Cut | Event::Paste(_) if self.capturing.is_some() => {
+                    // Ctrl+C / Ctrl+X / Ctrl+V while choosing a shortcut.
+                    let key = match event {
+                        Event::Copy => Key::C,
+                        Event::Cut => Key::X,
+                        _ => Key::V,
+                    };
+                    let action = self.capturing.take().unwrap();
+                    self.bind(action, Some(Chord::new(key, true, false, false)));
+                }
                 Event::Copy => {
                     if let Some(p) = self.focused_pane() {
                         p.write_input(vec![0x03]);
@@ -296,7 +363,7 @@ impl App {
                 }
                 TermEvent::ColorRequest(i, format) => {
                     if let Some(p) = self.panes.get(&id) {
-                        let rgb = slot(p.term.lock().colors(), i);
+                        let rgb = self.cfg.palette.slot(p.term.lock().colors(), i);
                         p.write(format(rgb).into_bytes());
                     }
                 }
@@ -346,9 +413,6 @@ impl App {
             if ui.button("+").on_hover_text("New tab (Ctrl+Shift+T)").clicked() {
                 add = true;
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak("Alt+Shift+= / Alt+Shift+-  split   ·   Alt+Arrows  focus");
-            });
         });
         if let Some(i) = switch {
             self.tabs.goto(i);
@@ -363,13 +427,11 @@ impl App {
 
     fn panes_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        if self.metrics.as_ref().is_none_or(|(s, _)| *s != self.font_size) {
-            self.metrics = Some((self.font_size, Metrics::new(&ctx, self.font_size)));
-        }
-        let m = self.metrics.as_ref().unwrap().1.clone();
+        // Cheap; recomputed every frame so font family/size changes apply at once.
+        let m = Metrics::new(&ctx, self.font_size);
         let area = ui.available_rect_before_wrap();
         let painter = ui.painter().clone();
-        painter.rect_filled(area, 0.0, Color32::from_gray(0x2a));
+        painter.rect_filled(area, 0.0, divider_color(self.cfg.palette.background));
 
         let Some(tab) = self.tabs.active() else { return };
         let focused = tab.focused;
@@ -447,7 +509,7 @@ impl App {
                 }
             }
 
-            draw_pane(&painter, rect, pane, &m, id == focused);
+            draw_pane(&painter, rect, pane, &m, &self.cfg.palette, id == focused);
             if multi {
                 let color = if id == focused { ACCENT } else { Color32::from_gray(0x40) };
                 painter.rect_stroke(rect, 0.0, Stroke::new(1.0, color), StrokeKind::Outside);
@@ -460,8 +522,12 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // Keep keyboard input away from egui so Tab, arrows, etc. reach the shell.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Keep keyboard input away from egui so Tab, arrows, etc. reach the shell,
+        // unless an egui text field (e.g. a colour's hex box) is being typed in.
+        if self.capturing.is_none() && ctx.text_edit_focused() {
+            return;
+        }
         raw.events.retain(|e| {
             let ours = matches!(e, Event::Key { .. } | Event::Text(_) | Event::Copy | Event::Cut | Event::Paste(_));
             if ours {
@@ -472,7 +538,7 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        c32(BACKGROUND).to_normalized_gamma_f32()
+        arr32(self.cfg.palette.background).to_normalized_gamma_f32()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -480,6 +546,7 @@ impl eframe::App for App {
         self.handle_keyboard();
         self.handle_term_events();
 
+        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         if let Some(err) = self.error.clone() {
             egui::Panel::bottom("error").show(ui, |ui| {
@@ -495,18 +562,19 @@ impl eframe::App for App {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.panes_ui(ui));
 
+        let ctx = ui.ctx().clone();
+        self.settings_window(&ctx);
+        self.keybindings_window(&ctx);
+        self.autosave(&ctx);
+
         let title = self.tabs.active().map(|t| self.tab_title(t)).unwrap_or_default();
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} — rterm")));
     }
 }
 
-fn install_font(ctx: &egui::Context, cfg: &Config) {
-    let Some(path) = cfg.font_file() else { return };
-    let Ok(bytes) = std::fs::read(&path) else { return };
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("term".to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-        family.insert(0, "term".to_owned());
-    }
-    ctx.set_fonts(fonts);
+/// Colour of the gaps between panes: a little lighter (or darker) than the background.
+fn divider_color(bg: [u8; 3]) -> Color32 {
+    let lum = (bg[0] as u32 * 3 + bg[1] as u32 * 6 + bg[2] as u32) / 10;
+    let shift = |v: u8| if lum < 128 { v.saturating_add(0x22) } else { v.saturating_sub(0x22) };
+    Color32::from_rgb(shift(bg[0]), shift(bg[1]), shift(bg[2]))
 }

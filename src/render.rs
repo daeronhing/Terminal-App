@@ -5,7 +5,7 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{CursorShape, NamedColor, Rgb};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 
-use crate::colors::{c32, resolve, slot};
+use crate::colors::{Palette, c32};
 use crate::pane::{GridSize, Pane};
 
 pub const PAD: f32 = 4.0;
@@ -54,11 +54,11 @@ struct Run {
     text: String,
 }
 
-pub fn draw_pane(painter: &Painter, rect: Rect, pane: &Pane, m: &Metrics, focused: bool) {
+pub fn draw_pane(painter: &Painter, rect: Rect, pane: &Pane, m: &Metrics, pal: &Palette, focused: bool) {
     let term = pane.term.lock();
     let content = term.renderable_content();
     let colors = content.colors;
-    let default_bg = slot(colors, NamedColor::Background as usize);
+    let default_bg = pal.slot(colors, NamedColor::Background as usize);
     painter.rect_filled(rect, 0.0, c32(default_bg));
 
     let origin = rect.min + vec2(PAD, PAD);
@@ -87,8 +87,8 @@ pub fn draw_pane(painter: &Painter, rect: Rect, pane: &Pane, m: &Metrics, focuse
         if flags.contains(Flags::WIDE_CHAR_SPACER) {
             continue;
         }
-        let mut fg = resolve(cell.fg, colors, flags.contains(Flags::BOLD));
-        let mut bg = resolve(cell.bg, colors, false);
+        let mut fg = pal.resolve(cell.fg, colors, flags.contains(Flags::BOLD));
+        let mut bg = pal.resolve(cell.bg, colors, false);
         if flags.contains(Flags::DIM) {
             fg = Rgb { r: fg.r / 3 * 2, g: fg.g / 3 * 2, b: fg.b / 3 * 2 };
         }
@@ -149,7 +149,7 @@ pub fn draw_pane(painter: &Painter, rect: Rect, pane: &Pane, m: &Metrics, focuse
         let cell = &term.grid()[cursor.point];
         let width = if cell.flags.contains(Flags::WIDE_CHAR) { 2.0 * m.cw } else { m.cw };
         let r = Rect::from_min_size(pos, vec2(width, m.ch));
-        let color = c32(slot(colors, NamedColor::Cursor as usize));
+        let color = c32(pal.slot(colors, NamedColor::Cursor as usize));
         match (focused, cursor.shape) {
             (false, _) | (_, CursorShape::HollowBlock) => {
                 painter.rect_stroke(r.shrink(0.5), 0.0, Stroke::new(1.0, color), StrokeKind::Inside);

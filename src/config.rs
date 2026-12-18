@@ -6,25 +6,53 @@
 //! font_size = 15.0
 //! font_path = "C:\\Windows\\Fonts\\CascadiaMono.ttf"
 //! scrollback = 10000
+//! palette_name = "Campbell"
+//!
+//! [keybindings]          # only changes from the defaults
+//! new_tab = "Ctrl+N"
+//!
+//! [palette]              # written by the Settings window
+//! background = "#121214"
 //! ```
+//!
+//! The Settings and Keybindings windows rewrite this file.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Deserialize)]
+use crate::colors::Palette;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub shell: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
     pub font_size: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub font_path: Option<String>,
     pub scrollback: usize,
+    /// Preset the palette was based on ("Custom" once edited).
+    pub palette_name: String,
+    pub keybindings: BTreeMap<String, String>,
+    pub palette: Palette,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { shell: None, args: None, font_size: 15.0, font_path: None, scrollback: 10_000 }
+        Self {
+            shell: None,
+            args: None,
+            font_size: 15.0,
+            font_path: None,
+            scrollback: 10_000,
+            palette_name: "Campbell".into(),
+            keybindings: BTreeMap::new(),
+            palette: Palette::default(),
+        }
     }
 }
 
@@ -38,6 +66,13 @@ impl Config {
             }),
             Err(_) => Self::default(),
         }
+    }
+
+    pub fn save(&self) -> Result<PathBuf, String> {
+        let path = config_path().ok_or("cannot locate rterm.exe's folder")?;
+        let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(path)
     }
 
     /// The shell program and arguments to start in each new pane.
@@ -55,15 +90,18 @@ impl Config {
         ("cmd.exe".into(), Vec::new())
     }
 
-    /// Monospace font file to use; falls back to egui's built-in font if none exists.
+    /// Font file to use; `None` means egui's built-in monospace font.
     pub fn font_file(&self) -> Option<PathBuf> {
-        if let Some(p) = &self.font_path {
-            return Some(PathBuf::from(p));
+        match self.font_path.as_deref() {
+            Some(BUILTIN_FONT) => None,
+            Some(p) => Some(PathBuf::from(p)),
+            None => crate::fonts::default_font_file(),
         }
-        let fonts = std::env::var("WINDIR").map(|w| PathBuf::from(w).join("Fonts")).ok()?;
-        ["CascadiaMono.ttf", "consola.ttf"].iter().map(|f| fonts.join(f)).find(|p| p.exists())
     }
 }
+
+/// `font_path` value selecting egui's built-in font.
+pub const BUILTIN_FONT: &str = "builtin";
 
 fn config_path() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join("config.toml"))

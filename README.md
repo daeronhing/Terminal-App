@@ -15,7 +15,32 @@ cargo build --release
 
 Run the tests with `cargo test`.
 
-## Hotkeys
+## Menu bar
+
+- **File:** new tab, close pane, Settings…, Keybindings…, Exit
+- **Edit:** copy, paste
+- **View:** splits, tab switching, font size
+- **Keys:** a quick list of every current hotkey
+
+Each menu item shows its current shortcut.
+
+## Settings (`Ctrl+,`)
+
+Changes apply immediately and are saved to `config.toml` automatically.
+
+- **Font family:** pick any installed font. "Monospace only" hides proportional fonts, which misalign in a terminal. "Built-in (Hack)" uses egui's own font.
+- **Font size:** 6–48 pt.
+- **Palette:** choose a preset (Campbell, One Half Dark, Solarized Dark, Gruvbox Dark, Tango Light), then adjust the background, text, cursor or any of the 16 ANSI colours. Editing a colour renames the palette to "Custom".
+- **Reset to defaults** restores the font and colours.
+
+## Keybindings (`Ctrl+Shift+K`)
+
+Every hotkey below can be changed:
+- Click a shortcut and press the new key combination. `Esc` cancels.
+- `✕` unbinds an action, and `↺` restores its default.
+- If the new combination was already used by another action, that action is unbound and the status line says so.
+
+## Default hotkeys
 
 | Action | Keys |
 |---|---|
@@ -30,6 +55,7 @@ Run the tests with `cargo test`.
 | Copy selection / paste | `Ctrl+Shift+C` / `Ctrl+Shift+V` (`Ctrl+V` also pastes) |
 | Scroll back | `Shift+PgUp` / `Shift+PgDn`, mouse wheel |
 | Font size bigger / smaller / reset | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
+| Settings / Keybindings | `Ctrl+,` / `Ctrl+Shift+K` |
 
 Mouse controls:
 - Click a pane to focus it.
@@ -40,15 +66,28 @@ Typing `exit` in a shell closes its pane.
 
 ## Configuration
 
-To configure rterm, put an optional `config.toml` next to `rterm.exe`. Every field is optional:
+Settings live in `config.toml` next to `rterm.exe`. The Settings and Keybindings windows write this file. You can also edit it by hand; every field is optional:
 
 ```toml
 shell = 'C:\Program Files\Git\bin\bash.exe'   # default: nu.exe
 args = ["--login", "-i"]
 font_size = 15.0
-font_path = 'C:\Windows\Fonts\consola.ttf'    # default: Cascadia Mono, then Consolas
+font_path = 'C:\Windows\Fonts\consola.ttf'    # default: Cascadia Mono, then Consolas; "builtin" = Hack
 scrollback = 10000
+palette_name = "Gruvbox Dark"
+
+[keybindings]          # only bindings that differ from the defaults; "" = unbound
+new_tab = "Ctrl+N"
+split_down = "Alt+Shift+-"
+
+[palette]
+foreground = "#ebdbb2"
+background = "#282828"
+cursor = "#ebdbb2"
+ansi = ["#282828", "#cc241d", ...]   # 16 colours: 8 normal, then 8 bright
 ```
+
+When you edit the file by hand, restart rterm to apply the changes.
 
 To log the key events rterm receives to stderr, set `RTERM_DEBUG=1`.
 
@@ -57,11 +96,14 @@ To log the key events rterm receives to stderr, set `RTERM_DEBUG=1`.
 | File | Purpose |
 |---|---|
 | `src/main.rs` | Window setup |
-| `src/app.rs` | Tab bar, hotkeys, mouse, terminal events |
+| `src/app.rs` | Tab bar, hotkey dispatch, mouse, terminal events |
+| `src/settings_ui.rs` | Menu bar, Settings and Keybindings windows, autosave |
+| `src/keybinds.rs` | Actions, key chords, default bindings |
+| `src/fonts.rs` | Finding installed fonts and loading the chosen one |
 | `src/layout.rs` | Split-pane tree (split, remove, rects, neighbour, resize) |
 | `src/tabs.rs` | Tab list and per-tab focus |
 | `src/pane.rs` | ConPTY shell and terminal state for one pane |
 | `src/render.rs` | Painting the cell grid, cursor and selection |
 | `src/input.rs` | Keys → xterm byte sequences |
-| `src/colors.rs` | 256-colour palette |
+| `src/colors.rs` | Palettes, presets and the 256-colour table |
 | `src/config.rs` | `config.toml` and shell discovery |
