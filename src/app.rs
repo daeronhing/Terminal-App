@@ -690,9 +690,6 @@ impl eframe::App for App {
         self.keybindings_window(&ctx);
         self.about_window(&ctx);
         self.autosave(&ctx);
-
-        let title = self.tabs.active().map(|t| self.tab_title(t)).unwrap_or_default();
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} — rterm")));
     }
 }
 
