@@ -26,6 +26,7 @@ Every change that is committed must also bump the version.
    - Use the Added / Changed / Fixed / Removed sections.
 4. Commit on the feature branch. After the user approves the merge into `main`, create an annotated tag on `main`: `git tag -a vX.Y.Z -m "rterm X.Y.Z"`.
 5. Rebuild the installer with `.\build-installer.ps1`, which produces `dist\rterm-setup-X.Y.Z.exe`.
+6. When the user asks to push, use `git push --follow-tags origin main`. Pushing `main` publishes: `.github/workflows/release.yml` tests, builds the installer and creates the public GitHub release `vX.Y.Z`, using that version's CHANGELOG entry as the notes. It publishes nothing if that version is already released.
 
 When the user asks for several changes before a commit, make one bump that covers all of them.
 

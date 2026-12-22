@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-22
+
+### Changed
+- Installers are now published automatically on the [Releases page](https://github.com/daeronhing/Terminal-App/releases). The app itself is unchanged.
+
 ## [1.3.0] - 2026-12-22
 
 ### Added
