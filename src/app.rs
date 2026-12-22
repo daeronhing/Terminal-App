@@ -698,10 +698,18 @@ impl App {
                 new_focus = Some(id);
             }
             if resp.drag_started() {
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    let (pt, right) = m.point_at(rect, pos, pane.size, display_offset);
-                    let side = if right { Side::Right } else { Side::Left };
-                    pane.term.lock().selection = Some(Selection::new(SelectionType::Simple, pt, side));
+                // egui reports a drag only once the mouse has moved a few pixels, so start
+                // from where the button went down, then extend to where the mouse is now.
+                let now = resp.interact_pointer_pos();
+                if let (Some(from), Some(to)) = (ui.input(|i| i.pointer.press_origin()).or(now), now) {
+                    let at = |pos| {
+                        let (pt, right) = m.point_at(rect, pos, pane.size, display_offset);
+                        (pt, if right { Side::Right } else { Side::Left })
+                    };
+                    let ((start, start_side), (end, end_side)) = (at(from), at(to));
+                    let mut sel = Selection::new(SelectionType::Simple, start, start_side);
+                    sel.update(end, end_side);
+                    pane.term.lock().selection = Some(sel);
                 }
             } else if resp.dragged() {
                 if let Some(pos) = resp.interact_pointer_pos() {
