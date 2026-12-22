@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-22
+
+### Fixed
+- Win+Shift+Arrow now moves the window fully onto the other monitor when the monitors use different display scaling. It used to stop halfway across, at the wrong size.
+
 ## [1.2.1] - 2026-12-22
 
 ### Fixed
