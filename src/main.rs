@@ -4,6 +4,7 @@
 mod app;
 mod colors;
 mod config;
+mod dpi_drag;
 mod fonts;
 mod handoff;
 mod input;
@@ -70,5 +71,8 @@ fn main() -> eframe::Result {
             ),
         ..Default::default()
     };
-    eframe::run_native("rterm", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, cfg, dir, embedding, handoffs)))))
+    eframe::run_native("rterm", options, Box::new(move |cc| {
+        dpi_drag::install(cc);
+        Ok(Box::new(app::App::new(cc, cfg, dir, embedding, handoffs)))
+    }))
 }
