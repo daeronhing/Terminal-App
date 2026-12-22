@@ -53,6 +53,10 @@ Run the tests with `cargo test`.
 
 ## Windows installer
 
+Download the latest installer from the [Releases page](https://github.com/daeronhing/Terminal-App/releases/latest). GitHub builds and publishes it whenever a new version reaches `main` (see `.github/workflows/release.yml`).
+
+To build it yourself:
+
 ```powershell
 winget install JRSoftware.InnoSetup   # one-time
 .\build-installer.ps1
