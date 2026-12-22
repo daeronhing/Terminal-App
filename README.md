@@ -11,10 +11,12 @@ A small Windows terminal written in Rust, with tabs and split panes.
 Type `ssh` in any rterm tab as usual. rterm adds the following on top:
 
 - **Status:** a badge in the pane's top-right corner shows the connection state, and the tab shows a matching dot.
-  - Green: connected, with the session time.
-  - Amber: connecting or reconnecting.
+  - Green: connected, with the session time and latency in ms.
+  - Amber: connecting, reconnecting, or not responding (the server has stopped answering).
   - Red: connection lost (with a countdown), or couldn't connect.
+- **Latency:** the round trip of ssh's own keep-alive, so it includes any jump hosts. ssh only sends one after 2 seconds without output, so the number doesn't change while output keeps coming. It isn't shown with `ssh -q`.
 - **Auto-reconnect:** if the connection drops, rterm reconnects by itself until you end the session.
+  - A dead link shows "Not responding" after about 2 to 4 seconds and is dropped after about 12. To allow longer, for example on a patchy mobile connection, add `-o ServerAliveInterval=10` to your command.
   - Type `exit` on the remote side to end it normally.
   - Press Ctrl+C or click **Stop reconnecting** while it's waiting to give up.
   - rterm doesn't retry a connection that never succeeded, for example a wrong password or an unreachable host.

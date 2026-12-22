@@ -13,7 +13,13 @@ use crate::layout::PaneId;
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
     Connecting,
-    Connected { since: Instant },
+    Connected {
+        since: Instant,
+        /// Last measured round trip, in milliseconds.
+        latency: Option<u64>,
+        /// Set while the server has stopped answering, before ssh gives the link up.
+        stalled: Option<Instant>,
+    },
     /// Connection dropped; next attempt at `retry_at`.
     Lost { attempt: u32, retry_at: Instant },
     Reconnecting { attempt: u32 },
@@ -31,28 +37,53 @@ pub struct Session {
 pub struct Update {
     pub pane: PaneId,
     pub dest: String,
-    /// `None` means the session ended and the status goes away.
-    pub state: Option<State>,
+    pub change: Change,
 }
 
-/// Parses `pane \t state \t dest \t attempt \t delay`.
+#[derive(Debug, PartialEq)]
+pub enum Change {
+    State(State),
+    /// The server answered a keep-alive after this many milliseconds.
+    Latency(u64),
+    /// The server stopped answering.
+    Stalled(Instant),
+    /// The session ended and the status goes away.
+    Ended,
+}
+
+impl Session {
+    /// Applies a latency report or a stall. Only a connected session has either.
+    pub fn link_update(&mut self, change: &Change) {
+        if let State::Connected { latency, stalled, .. } = &mut self.state {
+            match change {
+                Change::Latency(ms) => (*latency, *stalled) = (Some(*ms), None),
+                Change::Stalled(at) => *stalled = Some(*at),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Parses `pane \t state \t dest \t attempt \t value` (the value is a delay in seconds, or a latency in ms).
 pub fn parse(line: &str, now: Instant) -> Option<Update> {
     let mut f = line.trim_end().split('\t');
     let pane = f.next()?.parse().ok()?;
     let state = f.next()?;
     let dest = f.next()?.to_string();
     let attempt = f.next().and_then(|a| a.parse().ok()).unwrap_or(0);
-    let delay = f.next().and_then(|d| d.parse().ok()).unwrap_or(0);
-    let state = match state {
-        "connecting" => Some(State::Connecting),
-        "connected" => Some(State::Connected { since: now }),
-        "reconnecting" => Some(State::Reconnecting { attempt }),
-        "lost" => Some(State::Lost { attempt, retry_at: now + Duration::from_secs(delay) }),
-        "failed" => Some(State::Failed { at: now }),
-        "ended" => None,
+    let value = f.next().and_then(|d| d.parse().ok()).unwrap_or(0);
+    let change = match state {
+        "connecting" => Change::State(State::Connecting),
+        "connected" => Change::State(State::Connected { since: now, latency: None, stalled: None }),
+        "reconnecting" => Change::State(State::Reconnecting { attempt }),
+        "lost" => Change::State(State::Lost { attempt, retry_at: now + Duration::from_secs(value) }),
+        "failed" => Change::State(State::Failed { at: now }),
+        "latency" => Change::Latency(value),
+        "stalled" => Change::Stalled(now),
+        "ended" => Change::Ended,
         _ => return None,
     };
-    Some(Update { pane, dest, state })
+    Some(Update { pane, dest, change })
 }
 
 /// Starts the status pipe. Returns its name (for RTERM_IPC) and the updates.
@@ -124,9 +155,22 @@ mod tests {
         let u = parse("7\tlost\tpi@robot:2222\t3\t4", now).unwrap();
         assert_eq!(u.pane, 7);
         assert_eq!(u.dest, "pi@robot:2222");
-        assert_eq!(u.state, Some(State::Lost { attempt: 3, retry_at: now + Duration::from_secs(4) }));
-        assert_eq!(parse("7\tended\tpi@robot\t0\t0", now).unwrap().state, None);
+        assert_eq!(u.change, Change::State(State::Lost { attempt: 3, retry_at: now + Duration::from_secs(4) }));
+        assert_eq!(parse("7\tended\tpi@robot\t0\t0", now).unwrap().change, Change::Ended);
         assert!(parse("7\tbogus\tx\t0\t0", now).is_none());
         assert!(parse("not a pane\tconnected\tx", now).is_none());
+    }
+
+    #[test]
+    fn latency_and_stalls_update_a_connected_session() {
+        let now = Instant::now();
+        let mut s = Session { dest: "pi@robot".into(), state: State::Connected { since: now, latency: None, stalled: None } };
+        s.link_update(&parse("7\tstalled\tpi@robot\t0\t0", now).unwrap().change);
+        assert_eq!(s.state, State::Connected { since: now, latency: None, stalled: Some(now) });
+        s.link_update(&parse("7\tlatency\tpi@robot\t0\t23", now).unwrap().change);
+        assert_eq!(s.state, State::Connected { since: now, latency: Some(23), stalled: None });
+        s.state = State::Reconnecting { attempt: 1 };
+        s.link_update(&Change::Latency(5));
+        assert_eq!(s.state, State::Reconnecting { attempt: 1 });
     }
 }

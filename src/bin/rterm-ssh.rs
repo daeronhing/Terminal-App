@@ -5,7 +5,7 @@
 //! your arguments in the same tab, and adds:
 //!
 //! - **Status:** it tells rterm when the session is connecting, connected,
-//!   lost or ended, and rterm shows that on the tab.
+//!   lost or ended, plus the link's latency and stalls, and rterm shows that on the tab.
 //! - **Auto-reconnect:** if a session that had connected drops (ssh exits with
 //!   255), it reconnects with back-off until you end the session yourself
 //!   (`exit` on the remote side, Ctrl+C while it waits, or closing the tab).
@@ -19,12 +19,15 @@
 
 #[path = "../pipe.rs"]
 mod pipe;
+#[path = "../ssh_link.rs"]
+mod ssh_link;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{ChildStderr, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -174,6 +177,31 @@ fn parse(args: &[String]) -> Option<String> {
     label(dest, user, port)
 }
 
+/// How many `-v` the user passed (0-3), or `None` with `-q`: then ssh's logging is left alone.
+fn verbosity(args: &[String]) -> Option<u8> {
+    let mut level = 0;
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(flags) = args[i].strip_prefix('-') {
+            for (j, c) in flags.char_indices() {
+                match c {
+                    'q' => return None,
+                    'v' => level = (level + 1).min(3),
+                    c if WITH_VALUE.contains(c) => {
+                        if j + 1 == flags.len() {
+                            i += 1; // its value is the next argument
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        i += 1;
+    }
+    Some(level)
+}
+
 fn label(dest: Option<String>, user: Option<String>, port: Option<String>) -> Option<String> {
     let mut d = dest?;
     if let Some(u) = user.filter(|_| !d.contains('@')) {
@@ -194,7 +222,8 @@ struct Status {
 }
 
 impl Status {
-    /// One line per message: pane, state, destination, attempt, seconds until retry.
+    /// One line per message: pane, state, destination, attempt, and a value: seconds until
+    /// retry for "lost", milliseconds for "latency".
     fn send(&self, state: &str, dest: &str, attempt: u32, delay: u64) {
         if let Ok(mut f) = pipe::connect(&self.ipc) {
             let dest = dest.replace(['\t', '\n'], " ");
@@ -231,6 +260,7 @@ fn managed(real: &Path, args: &[String], dest: &str, status: Status) -> ExitCode
     });
     serve_helper(&pipe_name, secrets.clone(), run.clone());
 
+    let verbose = verbosity(args);
     let mut ever_connected = false;
     let mut attempt = 0u32;
     let code = loop {
@@ -243,11 +273,23 @@ fn managed(real: &Path, args: &[String], dest: &str, status: Status) -> ExitCode
         cmd.arg("-o").arg("PermitLocalCommand=yes");
         cmd.arg("-o").arg(format!("LocalCommand=\"{}\" {CONNECTED_ARG}", me.display()));
         cmd.args(args);
-        // Keep-alives detect a dead link; after the destination, so your own settings win.
-        cmd.args(["-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]);
+        // Keep-alives measure the link and detect a dead one (after about 12 s without any
+        // answer); after the destination, so options you type win.
+        cmd.args(["-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=5"]);
+        if verbose.is_some() {
+            cmd.args(["-o", "LogLevel=DEBUG3"]).stderr(Stdio::piped());
+        }
         cmd.env("SSH_ASKPASS", &me).env("SSH_ASKPASS_REQUIRE", "force").env(ENV_HELPER, &pipe_name);
         let started = Instant::now();
-        let result = cmd.status();
+        let result = cmd.spawn().and_then(|mut child| {
+            let watcher = child.stderr.take().map(|e| watch_link(e, verbose.unwrap_or(0), run.clone()));
+            let status = child.wait();
+            if let Some(done) = watcher {
+                // Let ssh's last messages through, but don't hang on a leftover child process.
+                let _ = done.recv_timeout(Duration::from_millis(500));
+            }
+            status
+        });
         let code = match result {
             // Windows OpenSSH exits with -1 (0xFFFFFFFF) where Unix ssh uses 255.
             Ok(s) => s.code().map(|c| if c < 0 { 255 } else { c }).unwrap_or(255),
@@ -282,6 +324,55 @@ fn managed(real: &Path, args: &[String], dest: &str, status: Status) -> ExitCode
     // Forget every password and passphrase now that the session is over.
     secrets.lock().unwrap().clear();
     ExitCode::from(code as u8)
+}
+
+/// Reads ssh's stderr: passes on what the user should see, and reports latency and
+/// stalls to rterm. The returned channel closes when ssh's stderr does.
+fn watch_link(mut stderr: ChildStderr, verbose: u8, run: Arc<Run>) -> Receiver<()> {
+    let link = Arc::new(Mutex::new(ssh_link::Link::default()));
+    let (events, inbox) = channel::<ssh_link::Event>();
+    let (done_tx, done) = channel::<()>();
+
+    // Reporting has its own thread, so a slow pipe never holds up ssh's output.
+    let ticking = link.clone();
+    std::thread::spawn(move || {
+        loop {
+            let event = match inbox.recv_timeout(Duration::from_millis(250)) {
+                Ok(e) => Some(e),
+                Err(RecvTimeoutError::Timeout) => ticking.lock().unwrap().tick(Instant::now()),
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
+            match event {
+                Some(ssh_link::Event::Latency(d)) => {
+                    log(format!("latency {:.1} ms", d.as_secs_f64() * 1000.0));
+                    run.status.send("latency", &run.dest, 0, d.as_millis() as u64);
+                }
+                Some(ssh_link::Event::Stalled) => {
+                    log("link stalled");
+                    run.status.send("stalled", &run.dest, 0, 0);
+                }
+                None => {}
+            }
+        }
+    });
+
+    std::thread::spawn(move || {
+        let _done = done_tx;
+        let mut filter = ssh_link::Filter::new(verbose);
+        let mut buf = [0u8; 8192];
+        let mut err = std::io::stderr();
+        while let Ok(n @ 1..) = stderr.read(&mut buf) {
+            let now = Instant::now();
+            let show = filter.feed(&buf[..n], |line| {
+                if let Some(e) = link.lock().unwrap().line(line, now) {
+                    let _ = events.send(e);
+                }
+            });
+            let _ = err.write_all(&show);
+        }
+        let _ = err.write_all(&filter.finish());
+    });
+    done
 }
 
 /// Seconds to wait before reconnect attempt `attempt` (1, 2, 4, 8, 15, then every 30).
@@ -502,6 +593,16 @@ mod tests {
         assert_eq!(p("-G robot"), None);
         assert_eq!(p("-W host:22 jump"), None);
         assert_eq!(p(""), None);
+    }
+
+    #[test]
+    fn counts_verbose_flags() {
+        let v = |s: &str| verbosity(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+        assert_eq!(v("-p 22 robot"), Some(0));
+        assert_eq!(v("-vt -v robot"), Some(2));
+        assert_eq!(v("-i -v robot"), Some(0));
+        assert_eq!(v("-l quin robot"), Some(0));
+        assert_eq!(v("-q robot"), None);
     }
 
     #[test]
