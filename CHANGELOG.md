@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-22
+
+### Added
+- The SSH badge shows the connection's latency in milliseconds. It's the round trip of ssh's own keep-alive, measured every 2 seconds while the server is quiet.
+- The SSH badge turns amber and says "Not responding" when the server stops answering, before the connection is given up.
+
+### Changed
+- A dead SSH connection is noticed much sooner: "Not responding" after about 2 to 4 seconds, and reconnecting after about 12 seconds instead of 30 to 40. To allow longer, pass your own `-o ServerAliveInterval=` and `-o ServerAliveCountMax=`.
+
+### Fixed
+- Selecting text with the mouse starts at the character where you pressed the button, instead of a few characters further on.
+
 ## [1.2.2] - 2026-12-22
 
 ### Fixed

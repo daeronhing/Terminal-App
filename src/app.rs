@@ -30,8 +30,8 @@ const SSH_RED: Color32 = Color32::from_rgb(0xf8, 0x51, 0x49);
 fn ssh_color(state: &crate::ssh_status::State) -> Color32 {
     use crate::ssh_status::State::*;
     match state {
-        Connected { .. } => SSH_GREEN,
-        Connecting | Reconnecting { .. } => SSH_AMBER,
+        Connected { stalled: None, .. } => SSH_GREEN,
+        Connected { .. } | Connecting | Reconnecting { .. } => SSH_AMBER,
         Lost { .. } | Failed { .. } => SSH_RED,
     }
 }
@@ -55,7 +55,15 @@ fn ssh_badge(
     let now = std::time::Instant::now();
     let detail = match &session.state {
         Connecting => "Connecting…".to_owned(),
-        Connected { since } => format!("Connected · {}", hms(now - *since)),
+        Connected { stalled: Some(at), .. } => format!("Not responding · {}s", (now - *at).as_secs() + 1),
+        Connected { since, latency, .. } => {
+            let speed = match latency {
+                Some(0) => " · <1 ms".to_owned(),
+                Some(ms) => format!(" · {ms} ms"),
+                None => String::new(),
+            };
+            format!("Connected · {}{speed}", hms(now - *since))
+        }
         Reconnecting { attempt } => format!("Reconnecting… (attempt {attempt})"),
         Lost { attempt, retry_at } => format!(
             "Connection lost · reconnecting in {}s (attempt {attempt})",
@@ -228,13 +236,13 @@ impl App {
 
     /// Applies status reports from the ssh helper.
     fn take_ssh_updates(&mut self) {
-        use crate::ssh_status::{Session, State};
+        use crate::ssh_status::{Change, Session, State};
         while let Ok(u) = self.ssh_rx.try_recv() {
             if !self.panes.contains_key(&u.pane) {
                 continue;
             }
-            match u.state {
-                Some(state) => {
+            match u.change {
+                Change::State(state) => {
                     // A full-screen remote program (vim, htop) died with the link: leave its screen.
                     if matches!(state, State::Lost { .. }) {
                         if let Some(pane) = self.panes.get(&u.pane) {
@@ -247,8 +255,13 @@ impl App {
                     }
                     self.ssh.insert(u.pane, Session { dest: u.dest, state });
                 }
-                None => {
+                Change::Ended => {
                     self.ssh.remove(&u.pane);
+                }
+                link => {
+                    if let Some(session) = self.ssh.get_mut(&u.pane) {
+                        session.link_update(&link);
+                    }
                 }
             }
         }
@@ -698,10 +711,18 @@ impl App {
                 new_focus = Some(id);
             }
             if resp.drag_started() {
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    let (pt, right) = m.point_at(rect, pos, pane.size, display_offset);
-                    let side = if right { Side::Right } else { Side::Left };
-                    pane.term.lock().selection = Some(Selection::new(SelectionType::Simple, pt, side));
+                // egui reports a drag only once the mouse has moved a few pixels, so start
+                // from where the button went down, then extend to where the mouse is now.
+                let now = resp.interact_pointer_pos();
+                if let (Some(from), Some(to)) = (ui.input(|i| i.pointer.press_origin()).or(now), now) {
+                    let at = |pos| {
+                        let (pt, right) = m.point_at(rect, pos, pane.size, display_offset);
+                        (pt, if right { Side::Right } else { Side::Left })
+                    };
+                    let ((start, start_side), (end, end_side)) = (at(from), at(to));
+                    let mut sel = Selection::new(SelectionType::Simple, start, start_side);
+                    sel.update(end, end_side);
+                    pane.term.lock().selection = Some(sel);
                 }
             } else if resp.dragged() {
                 if let Some(pos) = resp.interact_pointer_pos() {
