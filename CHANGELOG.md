@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-22
+
+### Fixed
+- Dragging the window between monitors with different display scaling no longer sticks at the boundary or changes the window's size.
+
 ## [1.2.0] - 2026-12-18
 
 ### Added
