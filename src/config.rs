@@ -9,6 +9,7 @@
 //! font_path = "C:\\Windows\\Fonts\\CascadiaMono.ttf"
 //! scrollback = 10000
 //! palette_name = "Campbell"
+//! ssh_sounds = true
 //!
 //! [keybindings]          # only changes from the defaults
 //! new_tab = "Ctrl+N"
@@ -39,6 +40,8 @@ pub struct Config {
     pub scrollback: usize,
     /// Preset the palette was based on ("Custom" once edited).
     pub palette_name: String,
+    /// Play a sound when an SSH session connects or disconnects.
+    pub ssh_sounds: bool,
     pub keybindings: BTreeMap<String, String>,
     pub palette: Palette,
 }
@@ -52,6 +55,7 @@ impl Default for Config {
             font_path: None,
             scrollback: 10_000,
             palette_name: "Campbell".into(),
+            ssh_sounds: true,
             keybindings: BTreeMap::new(),
             palette: Palette::default(),
         }

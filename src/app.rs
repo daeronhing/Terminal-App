@@ -1,6 +1,8 @@
 //! The window: tab bar, split panes, hotkeys, and event plumbing.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use alacritty_terminal::event::Event as TermEvent;
@@ -140,6 +142,8 @@ pub struct App {
     /// SSH status channel name (RTERM_IPC) and its updates.
     ssh_ipc: String,
     ssh_rx: Receiver<crate::ssh_status::Update>,
+    /// `cfg.ssh_sounds`, shared with the status thread that plays them.
+    pub(crate) ssh_sounds: Arc<AtomicBool>,
     /// SSH sessions running in panes, as reported by the ssh helper.
     ssh: HashMap<PaneId, crate::ssh_status::Session>,
     /// Folder with the ssh helper as ssh.exe, put first on each tab's PATH.
@@ -162,7 +166,8 @@ impl App {
         }
         ctx.set_theme(egui::Theme::Dark);
         let (tx, rx) = channel();
-        let (ssh_ipc, ssh_rx) = crate::ssh_status::serve(ctx.clone());
+        let ssh_sounds = Arc::new(AtomicBool::new(cfg.ssh_sounds));
+        let (ssh_ipc, ssh_rx) = crate::ssh_status::serve(ctx.clone(), ssh_sounds.clone());
         let shell = cfg.shell_command();
         let keybinds = Keybinds::from_config(&cfg.keybindings);
         let mut app = Self {
@@ -200,6 +205,7 @@ impl App {
             default_terminal: crate::handoff::is_default(),
             ssh_ipc,
             ssh_rx,
+            ssh_sounds,
             ssh: HashMap::new(),
             shim: crate::ssh_status::shim_dir(),
         };

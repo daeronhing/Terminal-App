@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-30
+
+### Added
+- A sound plays when an SSH session connects, and another when it disconnects or the connection drops. They are Windows' own Device Connect and Device Disconnect sounds. Turn them off with **Settings → Play a sound when SSH connects or disconnects**.
+
 ## [1.3.1] - 2026-12-22
 
 ### Changed

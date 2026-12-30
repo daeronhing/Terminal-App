@@ -15,6 +15,9 @@ Type `ssh` in any rterm tab as usual. rterm adds the following on top:
   - Amber: connecting, reconnecting, or not responding (the server has stopped answering).
   - Red: connection lost (with a countdown), or couldn't connect.
 - **Latency:** the round trip of ssh's own keep-alive, so it includes any jump hosts. ssh only sends one after 2 seconds without output, so the number doesn't change while output keeps coming. It isn't shown with `ssh -q`.
+- **Sounds:** one sound plays when a session connects or reconnects, and another when it ends or the connection drops. Retries and connections that never succeeded are silent.
+  - They are the *Device Connect* and *Device Disconnect* sounds of your Windows sound scheme, so you can change them in Windows' Sound settings.
+  - Turn them off with **Settings → Play a sound when SSH connects or disconnects**.
 - **Auto-reconnect:** if the connection drops, rterm reconnects by itself until you end the session.
   - A dead link shows "Not responding" after about 2 to 4 seconds and is dropped after about 12. To allow longer, for example on a patchy mobile connection, add `-o ServerAliveInterval=10` to your command.
   - Type `exit` on the remote side to end it normally.
@@ -138,6 +141,7 @@ font_size = 15.0
 font_path = 'C:\Windows\Fonts\consola.ttf'    # default: Cascadia Mono, then Consolas; "builtin" = Hack
 scrollback = 10000
 palette_name = "Gruvbox Dark"
+ssh_sounds = true                             # false = no sound when SSH connects or disconnects
 
 [keybindings]          # only bindings that differ from the defaults; "" = unbound
 new_tab = "Ctrl+N"
