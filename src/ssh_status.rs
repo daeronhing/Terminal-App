@@ -2,8 +2,11 @@
 //! reports to, the per-tab environment that points shells at the helper, and
 //! the status kept for each pane.
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -86,17 +89,53 @@ pub fn parse(line: &str, now: Instant) -> Option<Update> {
     Some(Update { pane, dest, change })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Chime {
+    Connected,
+    Disconnected,
+}
+
+impl Chime {
+    /// Plays Windows' own device connect/disconnect sound, without waiting for it.
+    /// These follow the user's sound scheme, so there is nothing to hear if it has none.
+    fn play(self) {
+        use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
+        let alias = match self {
+            Chime::Connected => windows_sys::core::w!("DeviceConnect"),
+            Chime::Disconnected => windows_sys::core::w!("DeviceDisconnect"),
+        };
+        unsafe { PlaySoundW(alias, std::ptr::null_mut(), SND_ALIAS | SND_ASYNC | SND_NODEFAULT) };
+    }
+}
+
+/// The sound a status change calls for. `up` holds the panes that are connected, so a
+/// drop sounds once however many retries follow, and an attempt that never got in is silent.
+fn chime(up: &mut HashSet<PaneId>, u: &Update) -> Option<Chime> {
+    match u.change {
+        Change::State(State::Connected { .. }) => up.insert(u.pane).then_some(Chime::Connected),
+        Change::State(_) | Change::Ended => up.remove(&u.pane).then_some(Chime::Disconnected),
+        Change::Latency(_) | Change::Stalled(_) => None,
+    }
+}
+
 /// Starts the status pipe. Returns its name (for RTERM_IPC) and the updates.
-pub fn serve(ctx: egui::Context) -> (String, Receiver<Update>) {
+/// While `sounds` is set, connects and disconnects are heard; they play from this thread
+/// so they aren't held up when the window is minimised and not being drawn.
+pub fn serve(ctx: egui::Context, sounds: Arc<AtomicBool>) -> (String, Receiver<Update>) {
     let name = crate::pipe::unique_name("rterm-ipc");
     let (tx, rx) = channel();
     let mut server = crate::pipe::Server::new(name.clone());
     std::thread::Builder::new()
         .name("ssh-status".into())
         .spawn(move || {
+            let mut up = HashSet::new();
             while let Ok(conn) = server.accept() {
                 for line in BufReader::new(conn).lines().map_while(Result::ok) {
                     if let Some(u) = parse(&line, Instant::now()) {
+                        let chime = chime(&mut up, &u);
+                        if let Some(chime) = chime.filter(|_| sounds.load(Ordering::Relaxed)) {
+                            chime.play();
+                        }
                         if tx.send(u).is_err() {
                             return;
                         }
@@ -159,6 +198,24 @@ mod tests {
         assert_eq!(parse("7\tended\tpi@robot\t0\t0", now).unwrap().change, Change::Ended);
         assert!(parse("7\tbogus\tx\t0\t0", now).is_none());
         assert!(parse("not a pane\tconnected\tx", now).is_none());
+    }
+
+    #[test]
+    fn chimes_once_per_connect_and_disconnect() {
+        let mut up = HashSet::new();
+        let mut hear = |line: &str| chime(&mut up, &parse(line, Instant::now()).unwrap());
+        assert_eq!(hear("7\tconnecting\tpi@robot\t0\t0"), None);
+        assert_eq!(hear("7\tconnected\tpi@robot\t0\t0"), Some(Chime::Connected));
+        assert_eq!(hear("7\tlatency\tpi@robot\t0\t23"), None);
+        assert_eq!(hear("7\tstalled\tpi@robot\t0\t0"), None);
+        assert_eq!(hear("7\tlost\tpi@robot\t1\t1"), Some(Chime::Disconnected));
+        assert_eq!(hear("7\treconnecting\tpi@robot\t1\t0"), None);
+        assert_eq!(hear("7\tlost\tpi@robot\t2\t2"), None);
+        assert_eq!(hear("7\tconnected\tpi@robot\t0\t0"), Some(Chime::Connected));
+        // Another pane is tracked on its own, and one that never got in is silent.
+        assert_eq!(hear("8\tconnecting\tpi@other\t0\t0"), None);
+        assert_eq!(hear("8\tfailed\tpi@other\t0\t0"), None);
+        assert_eq!(hear("7\tended\tpi@robot\t0\t0"), Some(Chime::Disconnected));
     }
 
     #[test]

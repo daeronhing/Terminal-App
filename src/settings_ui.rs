@@ -267,6 +267,9 @@ impl App {
             self.preview(ui);
 
             ui.separator();
+            ui.checkbox(&mut self.cfg.ssh_sounds, "Play a sound when SSH connects or disconnects")
+                .on_hover_text("Uses the Device Connect and Device Disconnect sounds from your Windows sound scheme.");
+            ui.separator();
             self.default_terminal_setting(ui);
             ui.separator();
             ui.horizontal(|ui| {
@@ -299,6 +302,7 @@ impl App {
             }
         }
         if self.cfg != before {
+            self.ssh_sounds.store(self.cfg.ssh_sounds, std::sync::atomic::Ordering::Relaxed);
             self.dirty = true;
         }
         self.show_settings = open;
